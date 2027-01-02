@@ -255,7 +255,7 @@ public class RenderAdapterParityAndHelpersTests
     [Fact]
     public void PickupAdapter_LocalWorld_ComposesModelTransformMatrixAndPreviewRotation()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -285,7 +285,7 @@ public class RenderAdapterParityAndHelpersTests
 
             evilAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             evilAdapter.UpdateMovementPreview(30.0);
             Matrix expected = modelTransform
                 * Matrix.RotationY(29f * MathUtil.Pi / 60f)
@@ -300,7 +300,7 @@ public class RenderAdapterParityAndHelpersTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 

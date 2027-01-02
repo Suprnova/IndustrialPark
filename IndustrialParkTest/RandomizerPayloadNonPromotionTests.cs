@@ -53,13 +53,26 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
         }
     }
 
-    private sealed class CountingSerializeSimpAsset : AssetSIMP
+    private sealed class CountingSerializeSimpAsset : AssetGeneric
     {
         public int SerializeCallCount { get; private set; }
 
-        public CountingSerializeSimpAsset(string assetName)
-            : base(assetName, SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
+        public CountingSerializeSimpAsset(string assetName, float positionX = 0f)
+            : base(assetName, AssetType.SimpleObject, SerializeSimpleObject(assetName, positionX))
         {
+        }
+
+        private static byte[] SerializeSimpleObject(string assetName, float positionX)
+        {
+            var model = new SimpleObjectAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(assetName)),
+                Name = assetName,
+                Position = new System.Numerics.Vector3(positionX, 0f, 0f),
+                Scale = System.Numerics.Vector3.One
+            };
+            var profile = EvilHop.Serialization.Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
+            return EvilHop.Assets.AssetCodec.Write(model, profile);
         }
 
         public override void Serialize(EndianWriter writer)
@@ -164,9 +177,9 @@ public sealed class RandomizerPayloadNonPromotionTests : IDisposable
         var seed = new AssetWithData("SEED_TEX", AssetType.Texture, [0x01, 0x02, 0x03, 0x04]);
         WriteSyntheticHip(sourcePath, GameVersion.BFBB, Platform.GameCube, [seed]);
 
-        var counterById = new CountingSerializeSimpAsset("SIMP_BY_ID") { PositionX = 3.5f };
-        var counterByAll = new CountingSerializeSimpAsset("SIMP_BY_ALL") { PositionX = 4.5f };
-        var counterByWhere = new CountingSerializeSimpAsset("SIMP_BY_WHERE") { PositionX = 5.5f };
+        var counterById = new CountingSerializeSimpAsset("SIMP_BY_ID", 3.5f);
+        var counterByAll = new CountingSerializeSimpAsset("SIMP_BY_ALL", 4.5f);
+        var counterByWhere = new CountingSerializeSimpAsset("SIMP_BY_WHERE", 5.5f);
 
         using (var archive = OpenRandomizable(sourcePath, GameVersion.BFBB, Platform.GameCube, 303))
         {

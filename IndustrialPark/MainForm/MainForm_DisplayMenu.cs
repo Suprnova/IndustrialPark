@@ -333,7 +333,7 @@ public partial class MainForm
             value => movementPreviewToolStripMenuItem.Checked = value,
             isChecked =>
             {
-                EntityRenderAdapter.MovementPreview = isChecked;
+                EntityRenderAdapterHelpers.MovementPreview = isChecked;
                 archiveManager.ResetMovementPreview();
             });
     }

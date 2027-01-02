@@ -462,7 +462,7 @@ public class ExportPathSanitizerTests
         string traversalAssetName = $@"\..\..\{canaryToken}";
 
         // Valid AssetSIMP payload with trailing padding bytes so re-serialization mismatches.
-        var simp = new AssetSIMP(traversalAssetName, SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var simp = new DynaEnemyIN2Rat(traversalAssetName, SharpDX.Vector3.Zero);
         simp.SetGame(GameVersion.BFBB);
         byte[] expectedBuiltData = AssetService.BuildAssetRecord(simp, Platform.PlayStation2).Data;
         byte[] mismatchedCounterData = [.. expectedBuiltData, 0xFF, 0xFF];

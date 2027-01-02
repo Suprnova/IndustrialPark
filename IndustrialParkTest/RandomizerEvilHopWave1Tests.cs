@@ -124,39 +124,42 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         var trackPlat = CreateRawAssetFromEvilHop(trackPlatModel, GameVersion.BFBB, Platform.GameCube, AssetType.Platform);
 
         // Skydome SIMP should be skipped by ShuffleScales.
-        var skydome = new AssetSIMP("W1_SKY", new SharpDX.Vector3(0f, 0f, 0f), AssetTemplate.Simple_Object)
-        {
-            ScaleX = 5f,
-            ScaleY = 5f,
-            ScaleZ = 5f
-        };
-        skydome.Links =
-        [
-            new IndustrialPark.Assets.Link(GameVersion.BFBB)
+        uint skydomeId = BKDRHash.Calculate("W1_SKY");
+        var skydome = WaveCTestFixtures.CreateSimpleObjectRaw(
+            "W1_SKY",
+            new SharpDX.Vector3(0f, 0f, 0f),
+            id: skydomeId,
+            configure: a =>
             {
-                EventReceiveBFBB = BFBBEvent.SceneBegin,
-                EventSendBFBB = BFBBEvent.SetSkyDome,
-                TargetAsset = skydome.assetID
-            }
-        ];
+                a.Scale = new Vector3(5f, 5f, 5f);
+                a.Links.Add(new EvilHop.Assets.Link
+                {
+                    SourceEvent = (short)BFBBEvent.SceneBegin,
+                    DestinationEvent = (short)BFBBEvent.SetSkyDome,
+                    DestinationAssetId = new EvilHop.Common.AssetId(skydomeId)
+                });
+            });
 
         // Normal SIMP should be scaled, colored, and made invisible.
-        var normalSimp = new AssetSIMP("W1_SIMP", new SharpDX.Vector3(2f, 2f, 2f), AssetTemplate.Simple_Object)
-        {
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f,
-            ColorAlpha = 1f
-        };
-        normalSimp.VisibilityFlags.FlagValueByte = 1;
+        var normalSimp = WaveCTestFixtures.CreateSimpleObjectRaw(
+            "W1_SIMP",
+            new SharpDX.Vector3(2f, 2f, 2f),
+            configure: a =>
+            {
+                a.ColorMultiplier = new EvilHop.Primitives.Rgba(1f, 1f, 1f, 1f);
+                a.EntityFlags = EntityFlags.Visible;
+            });
 
         // Keep-visible SIMP should stay visible.
-        var keepVisibleSimp = new AssetSIMP("W1_KEEP_VIS", new SharpDX.Vector3(3f, 3f, 3f), AssetTemplate.Simple_Object)
-        {
-            Model = BKDRHash.Calculate("trailer_hitch"),
-            ColorAlpha = 1f
-        };
-        keepVisibleSimp.VisibilityFlags.FlagValueByte = 1;
+        var keepVisibleSimp = WaveCTestFixtures.CreateSimpleObjectRaw(
+            "W1_KEEP_VIS",
+            new SharpDX.Vector3(3f, 3f, 3f),
+            modelId: BKDRHash.Calculate("trailer_hitch"),
+            configure: a =>
+            {
+                a.ColorMultiplier = new EvilHop.Primitives.Rgba(1f, 1f, 1f, 1f);
+                a.EntityFlags = EntityFlags.Visible;
+            });
 
         // WidescreenMenu UI assets.
         var uiAssets = new List<IndustrialPark.Assets.Asset>
@@ -263,16 +266,16 @@ public sealed class RandomizerEvilHopWave1Tests : IDisposable
         var platB = CreatePlatformRaw("BLOCK_B", new Vector3(50f, 0f, 0f), "block_model", GameVersion.TSSM);
         var dizzyPlat = CreatePlatformRaw("DIZZY_BLOCK", new Vector3(99f, 0f, 0f), "block_model", GameVersion.TSSM);
 
-        var drivenSimp = new AssetSIMP("DRIVEN_PROP", new SharpDX.Vector3(12f, 5f, 0f), AssetTemplate.Simple_Object);
-        drivenSimp.Links =
-        [
-            new IndustrialPark.Assets.Link(GameVersion.TSSM)
+        var drivenSimp = WaveCTestFixtures.CreateSimpleObjectRaw(
+            "DRIVEN_PROP",
+            new SharpDX.Vector3(12f, 5f, 0f),
+            game: GameVersion.TSSM,
+            configure: a => a.Links.Add(new EvilHop.Assets.Link
             {
-                EventReceiveTSSM = TSSMEvent.SceneBegin,
-                EventSendTSSM = TSSMEvent.Drivenby,
-                TargetAsset = platA.assetID
-            }
-        ];
+                SourceEvent = (short)TSSMEvent.SceneBegin,
+                DestinationEvent = (short)TSSMEvent.Drivenby,
+                DestinationAssetId = new EvilHop.Common.AssetId(platA.assetID)
+            }));
 
         var crateModel = new EnemySBSupplyCrateDynamicAsset
         {

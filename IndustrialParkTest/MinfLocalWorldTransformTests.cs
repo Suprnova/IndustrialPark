@@ -124,7 +124,7 @@ public class MinfLocalWorldTransformTests
     [Fact]
     public void LegacyAndEvilHop_DrivenEntities_PremultiplyModelTransform_AndDoNotDoublePremultiplyWhenStatic()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -133,18 +133,6 @@ public class MinfLocalWorldTransformTests
             const uint childModelId = 0x95000001u;
             Matrix minfTransform = Matrix.Scaling(2.5f, 3f, 4f) * Matrix.Translation(1f, -2f, 0.5f);
             renderer.Assets.AddModelAdapter(new StubModelAdapter(childModelId, minfTransform));
-
-            // Surviving legacy static AssetSIMP
-            var legacyStatic = new AssetSIMP("MINF_LEGACY_STATIC", new Vector3(5f, 6f, 7f), AssetTemplate.Null)
-            {
-                assetID = 0x95000004u,
-                Model = childModelId
-            };
-            context.Add(legacyStatic);
-
-            var legacyStaticAdapter = new EntityRenderAdapter(legacyStatic, renderer.Assets, context);
-            renderer.Assets.AddRenderAdapter(legacyStaticAdapter);
-            legacyStaticAdapter.CalculateTransformation(renderer);
 
             // EvilHop driver + driven child
             const uint evilDriverId = 0x95000012u;
@@ -192,16 +180,15 @@ public class MinfLocalWorldTransformTests
             evilStaticAdapter.CalculateTransformation(renderer);
 
             // When MovementPreview is false, LocalWorld must equal static World (single premultiply)
-            EntityRenderAdapter.MovementPreview = false;
+            EntityRenderAdapterHelpers.MovementPreview = false;
             Assert.Equal(evilChildAdapter.World, evilChildAdapter.LocalWorld(renderer));
 
             // Enable MovementPreview and advance 15 frames
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             evilDriverAdapter.UpdateMovementPreview(15.0);
             evilChildAdapter.UpdateMovementPreview(15.0);
 
             // Non-driven static fallback must NOT double-premultiply TransformMatrix
-            Assert.Equal(legacyStaticAdapter.World, legacyStaticAdapter.LocalWorld(renderer));
             Assert.Equal(evilStaticAdapter.World, evilStaticAdapter.LocalWorld(renderer));
 
             Matrix expectedEvilDriverOrigin = Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, evilDriverAdapter.LocalWorld(renderer)));
@@ -213,14 +200,14 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void LegacyAndEvilHop_MotionEntities_StandardAndExtendRetract_PremultiplyModelTransform()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -270,7 +257,7 @@ public class MinfLocalWorldTransformTests
             evilOrbitAdapter.CalculateTransformation(renderer);
             evilErAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             evilOrbitAdapter.UpdateMovementPreview(20.0);
             evilErAdapter.UpdateMovementPreview(20.0);
 
@@ -289,14 +276,14 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void LegacyAndEvilHop_MovePointPlatforms_PremultiplyModelTransform()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -337,7 +324,7 @@ public class MinfLocalWorldTransformTests
             var evilPlatAdapter = new EvilHopPlatEntityRenderAdapter(evilPlatHost, evilPlat, renderer.Assets, context);
             evilPlatAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             evilPlatAdapter.UpdateMovementPreview(10.0);
 
             Matrix expectedEvil = minfTransform * evilPlatAdapter.PlatLocalTranslation();
@@ -345,7 +332,7 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
@@ -354,7 +341,7 @@ public class MinfLocalWorldTransformTests
     [InlineData(true)]
     public void LegacyAndEvilHop_SkyboxPlatforms_PremultiplyModelTransform_AndTrackCameraWithoutCaching(bool skyBoxUseY)
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer(cameraPosition: new Vector3(12f, 25f, 30f));
@@ -379,7 +366,7 @@ public class MinfLocalWorldTransformTests
             var evilAdapter = new EvilHopPlatEntityRenderAdapter(evilHost, evilSky, renderer.Assets, context);
             evilAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             Assert.False(evilAdapter.IsTransformCacheValid(renderer));
 
@@ -397,14 +384,14 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void LegacyAndEvilHop_Villains_PremultiplyModelTransform()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -438,7 +425,7 @@ public class MinfLocalWorldTransformTests
             var evilAdapter = EvilHopEntityRenderAdapter.Create(evilVilHost, evilVil, renderer.Assets, context);
             evilAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             evilAdapter.UpdateMovementPreview(31.0);
 
             Matrix expected = minfTransform
@@ -455,14 +442,14 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void LegacyAndEvilHop_Pickups_DrivenAndNonDriven_PremultiplyModelTransform()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var sceneState = new SceneStateService();
@@ -517,7 +504,7 @@ public class MinfLocalWorldTransformTests
             evilDrivenAdapter.CalculateTransformation(renderer);
             evilFreeAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             evilDriverAdapter.UpdateMovementPreview(16.0);
             evilDrivenAdapter.UpdateMovementPreview(16.0);
             evilFreeAdapter.UpdateMovementPreview(16.0);
@@ -535,14 +522,14 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void EvilHopRingDynaRenderAdapter_Driven_PremultipliesModelTransform_AndDoesNotDoublePremultiplyWhenStatic()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var sceneState = new SceneStateService();
@@ -580,11 +567,11 @@ public class MinfLocalWorldTransformTests
             ringAdapter.CalculateTransformation(renderer);
 
             // Static mode: must NOT double-premultiply
-            EntityRenderAdapter.MovementPreview = false;
+            EntityRenderAdapterHelpers.MovementPreview = false;
             Assert.Equal(ringAdapter.World, ringAdapter.LocalWorld(renderer));
 
             // Movement preview mode: must premultiply minfTransform
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             driverAdapter.UpdateMovementPreview(15.0);
             ringAdapter.UpdateMovementPreview(15.0);
 
@@ -594,14 +581,14 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void GetPickingBoundingBox_MatchesMinfScaledPreviewMesh_AcrossLegacyEvilHopAndRing()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var sceneState = new SceneStateService();
@@ -643,7 +630,7 @@ public class MinfLocalWorldTransformTests
                 context);
             ringAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             evilAdapter.UpdateMovementPreview(15.0);
             ringAdapter.UpdateMovementPreview(15.0);
 
@@ -661,14 +648,14 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void ModelAdaptersVersion_ReplacementAndPickupMappingChange_InvalidatesTransformCache_AndUpdatesLocalWorld()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var sceneState = new SceneStateService();
@@ -742,7 +729,7 @@ public class MinfLocalWorldTransformTests
             evilDrivenPkupAdapter.CalculateTransformation(renderer);
             ringAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             evilPlatAdapter.UpdateMovementPreview(5.0);
             evilChildAdapter.UpdateMovementPreview(5.0);
             evilDrivenPkupAdapter.UpdateMovementPreview(5.0);
@@ -796,7 +783,7 @@ public class MinfLocalWorldTransformTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 }

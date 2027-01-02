@@ -37,7 +37,7 @@ public sealed class AssetHostTests
         Assert.Equal(new AssetKind(AssetType.Timer), host.AssetKind);
         Assert.True(host.TryGetEvilHopAsset<TimerAsset>(out var hostedTimer));
         Assert.Same(timer, hostedTimer);
-        Assert.False(host.TryGetLegacyAsset<AssetSIMP>(out _));
+        Assert.False(host.TryGetLegacyAsset<DynaEnemyIN2Rat>(out _));
 
         var changedProperties = new List<string>();
         host.PropertyChanged += (_, e) => changedProperties.Add(e.PropertyName);
@@ -149,7 +149,7 @@ public sealed class AssetHostTests
     [Fact]
     public void FromLegacy_SyncsSelectionVisibilityAndMetadata()
     {
-        var legacy = new AssetSIMP("LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacy = new DynaEnemyIN2Rat("LEGACY_SIMP", SharpDX.Vector3.Zero);
         legacy.SetGame(GameVersion.BFBB);
 
         var host = AssetHost.FromLegacy(legacy, Platform.GameCube);
@@ -157,7 +157,7 @@ public sealed class AssetHostTests
         Assert.False(host.IsEvilHopBacked);
         Assert.True(host.IsTransitionalLegacyBacked);
         Assert.Equal(SupportState.Untyped, host.SupportState);
-        Assert.True(host.TryGetLegacyAsset<AssetSIMP>(out var hostedLegacy));
+        Assert.True(host.TryGetLegacyAsset<DynaEnemyIN2Rat>(out var hostedLegacy));
         Assert.Same(legacy, hostedLegacy);
 
         var notified = new List<string>();
@@ -256,7 +256,7 @@ public sealed class AssetHostTests
     [Fact]
     public void Alignment_PreservedAcrossAssetServiceAndAssetHostRoundTrip()
     {
-        var legacyFog = new AssetSIMP("ALIGN_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
+        var legacyFog = new DynaEnemyIN2Rat("ALIGN_SIMP", SharpDX.Vector3.Zero)
         {
             alignment = 128
         };

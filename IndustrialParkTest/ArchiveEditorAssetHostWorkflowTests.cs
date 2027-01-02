@@ -180,7 +180,7 @@ public sealed class ArchiveEditorAssetHostWorkflowTests
         }
 
         // Legacy-backed host must fire exactly once whether triggered via NotifyAssetChanged or legacy InvokePropertyChanged.
-        var legacyCounter = new AssetSIMP("LEGACY_NO_DOUBLE_FIRE", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyCounter = new DynaEnemyIN2Rat("LEGACY_NO_DOUBLE_FIRE", Vector3.Zero);
         legacyCounter.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
 
@@ -228,7 +228,7 @@ public sealed class ArchiveEditorAssetHostWorkflowTests
         Assert.Equal("-", markerLinks);
 
         // Legacy asset
-        var legacyCounter = new AssetSIMP("LEGACY_FOG_LIST", new Vector3(7f, 0f, 0f), AssetTemplate.Simple_Object);
+        var legacyCounter = new DynaEnemyIN2Rat("LEGACY_FOG_LIST", new Vector3(7f, 0f, 0f));
         legacyCounter.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
         var (legacyInfo, legacyLinks) = ArchiveEditor.FormatHostListInfo(legacyHost);

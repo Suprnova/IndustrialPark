@@ -1066,7 +1066,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         try
         {
             // Legacy asset added via Archive.AddNewAsset
-            var legacyCounter = new AssetSIMP("PROTO_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+            var legacyCounter = new DynaEnemyIN2Rat("PROTO_SIMP", SharpDX.Vector3.Zero);
             legacyCounter.SetGame(GameVersion.N100F);
             archive.AddNewAsset(legacyCounter, 0);
 
@@ -1268,7 +1268,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(AssetCodec.Write(retailPlayer, protoProfile), pastedHost.ToAssetRecord().Data);
             Assert.Equal(52, pastedHost.ToAssetRecord().Data.Length);
 
-            var legacyCounter = new AssetSIMP("PASTED_LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+            var legacyCounter = new DynaEnemyIN2Rat("PASTED_LEGACY_SIMP", SharpDX.Vector3.Zero);
             legacyCounter.SetGame(GameVersion.N100F);
             archive.AddMultipleAssets([legacyCounter], 0, overwrite: true);
             Assert.True(archive.TryGetHost(legacyCounter.assetID, out var pastedCounterHost));
@@ -1389,7 +1389,7 @@ public class N100FPrototypeFormatProfileTests : IDisposable
         Assert.Equal(protoProfile, hostContainer.FormatProfile);
         Assert.Equal(startBytes, hostContainer.Assets.Single().Data);
 
-        var legacyCounter = new AssetSIMP("BUILD_LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyCounter = new DynaEnemyIN2Rat("BUILD_LEGACY_SIMP", SharpDX.Vector3.Zero);
         legacyCounter.SetGame(GameVersion.N100F);
         var legacyContainer = ArchiveService.BuildContainer(session, [legacyCounter], layers);
         Assert.Equal(protoProfile, legacyContainer.FormatProfile);
@@ -1637,12 +1637,14 @@ public class N100FPrototypeFormatProfileTests : IDisposable
             Assert.Equal(platProtoBytes, placedPlat.ToAssetRecord().Data);
 
             // 2. CreateAssetHost (exercised via GetAssetHost -> EnsurePreferredHost on a legacy-backed host) preserves FormatProfile.
-            var legacyFog = new AssetSIMP("RANDO_LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
-            legacyFog.SetGame(GameVersion.N100F);
-            var legacyHost = AssetHost.FromLegacy(legacyFog, Platform.PlayStation2, legacyFog.alignment);
+            var seedSimp = new SimpleObjectAsset { Id = new AssetId(0x99887766u), Name = "RANDO_LEGACY_SIMP" };
+            var legacyRecord = AssetHost.FromEvilHop(seedSimp, GameVersion.N100F, Platform.PlayStation2, formatProfile: protoProfile).ToAssetRecord();
+            var legacySimp = new AssetGeneric(legacyRecord);
+            legacySimp.SetGame(GameVersion.N100F);
+            var legacyHost = AssetHost.FromLegacy(legacySimp, Platform.PlayStation2, legacySimp.alignment);
             randomizable.AddNewAssetHost(legacyHost, -1);
 
-            var upgradedHost = randomizable.GetAssetHost(legacyFog.assetID);
+            var upgradedHost = randomizable.GetAssetHost(legacySimp.assetID);
             Assert.True(upgradedHost.IsEvilHopBacked);
             Assert.Equal(protoProfile, upgradedHost.FormatProfile);
             Assert.True(upgradedHost.TryGetEvilHopAsset<SimpleObjectAsset>(out var simpAsset));

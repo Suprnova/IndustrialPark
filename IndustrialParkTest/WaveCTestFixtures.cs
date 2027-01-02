@@ -265,11 +265,32 @@ internal static class WaveCTestFixtures
         return new AssetGeneric(asset.Name ?? string.Empty, assetType, data) { assetID = asset.Id.Value };
     }
 
-    public static AssetSIMP CreateLegacySimp(string name, SharpVector3? position = null, uint? id = null)
+    public static AssetGeneric CreateSimpleObjectRaw(
+        string name,
+        SharpVector3? position = null,
+        uint modelId = 0,
+        GameVersion game = GameVersion.BFBB,
+        Platform platform = Platform.GameCube,
+        uint? id = null,
+        uint surfaceId = 0,
+        uint animationId = 0,
+        System.Action<SimpleObjectAsset> configure = null)
     {
-        var simp = new AssetSIMP(name, position ?? SharpVector3.Zero, AssetTemplate.Null);
-        if (id.HasValue)
-            simp.assetID = id.Value;
-        return simp;
+        var pos = position ?? SharpVector3.Zero;
+        var asset = new SimpleObjectAsset
+        {
+            Id = new EvilAssetId(id ?? BKDRHash.Calculate(name)),
+            Name = name,
+            Position = new Vector3(pos.X, pos.Y, pos.Z),
+            Scale = Vector3.One
+        };
+        if (modelId != 0)
+            asset.Physical.ModelId = new EvilAssetId(modelId);
+        if (surfaceId != 0)
+            asset.Physical.SurfaceId = new EvilAssetId(surfaceId);
+        if (animationId != 0)
+            asset.Physical.AnimListId = new EvilAssetId(animationId);
+        configure?.Invoke(asset);
+        return CreateRawAssetFromEvilHop(asset, game, platform, AssetType.SimpleObject);
     }
 }

@@ -46,7 +46,7 @@ public sealed class MultiAssetEditorSessionTests
 
     private static AssetHost CreateLegacyTrigHost(uint assetId, string name)
     {
-        var trig = new AssetSIMP(name, Vector3.Zero, AssetTemplate.Simple_Object);
+        var trig = new DynaEnemyIN2Rat(name, Vector3.Zero);
         trig.assetID = assetId;
         return AssetHost.FromLegacy(trig, Platform.GameCube, trig.alignment);
     }
@@ -729,7 +729,7 @@ public sealed class MultiAssetEditorSessionTests
 
         public AssetHost AddLegacyTrigHost(uint assetId, string name)
         {
-            var trig = new AssetSIMP(name, Vector3.Zero, AssetTemplate.Simple_Object) { assetID = assetId };
+            var trig = new DynaEnemyIN2Rat(name, Vector3.Zero) { assetID = assetId };
             var host = AssetHost.FromLegacy(trig, Archive.Platform, trig.alignment);
             Archive.AddNewAssetHost(host, layerIndex);
             ArchiveEditor.TrackHostPropertySubscription(subscriptions, host, OnAssetPropertyChanged);

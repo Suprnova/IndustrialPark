@@ -235,7 +235,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         };
         var evilRefHost = AssetHost.FromEvilHop(evilReferencer, GameVersion.ROTU, Platform.GameCube);
 
-        var legacyMvpt = new AssetSIMP("LEGACY_MVPT", Vector3.Zero, AssetTemplate.Simple_Object) { Model = evilRefHost.AssetID };
+        var legacyMvpt = new DynaEnemyIN2Rat("LEGACY_MVPT", Vector3.Zero) { Model = evilRefHost.AssetID };
         legacyMvpt.SetGame(GameVersion.ROTU);
 
         archive.AddNewAssetHost(targetHost, layer);
@@ -433,7 +433,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         var sourceOnly = new CameraCurveAsset { Id = new AssetId(0x01000003), Name = "SRC_ONLY_CCRV" };
         var destOnly = new CameraCurveAsset { Id = new AssetId(0x01000004), Name = "DST_ONLY_CCRV" };
 
-        var legacyDestOnly = new AssetSIMP("LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyDestOnly = new DynaEnemyIN2Rat("LEGACY_SIMP", Vector3.Zero);
         legacyDestOnly.SetGame(GameVersion.ROTU);
 
         source.AddNewAssetHost(AssetHost.FromEvilHop(identicalSrc, GameVersion.ROTU, Platform.GameCube), srcLayer);
@@ -614,7 +614,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         });
         var evilBaseHost = AssetHost.FromEvilHop(evilBase, GameVersion.BFBB, Platform.GameCube);
 
-        var legacyScript = new AssetSIMP("LEGACY_LINKER_SIMP", Vector3.Zero, AssetTemplate.Simple_Object)
+        var legacyScript = new DynaEnemyIN2Rat("LEGACY_LINKER_SIMP", Vector3.Zero)
         {
             Links =
             [
@@ -659,7 +659,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         plat.Physical.PlatformType = EvilHop.Assets.PlatformType.ExtendRetract;
         var task = new TaskBoxDynamicAsset { Id = new AssetId(0x02000002), Name = "EVIL_TASK" };
         var curve = new CameraCurveAsset { Id = new AssetId(0x02000003), Name = "EVIL_CCRV" };
-        var legacyScript = new AssetSIMP("LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyScript = new DynaEnemyIN2Rat("LEGACY_SIMP", Vector3.Zero);
         legacyScript.SetGame(GameVersion.BFBB);
 
         var hosts = new[]
@@ -830,14 +830,19 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
             IsPersistent = false,
             MakesPersistent = true
         };
-        var legacyScript = new AssetSIMP("LEGACY_SIMP_PERSIST", Vector3.Zero, AssetTemplate.Simple_Object) { StateIsPersistent = true };
-        legacyScript.SetGame(GameVersion.BFBB);
+        var persistentSimp = new SimpleObjectAsset
+        {
+            Id = new AssetId(0x04000005),
+            Name = "SIMP_PERSIST",
+            IsEnabled = true,
+            IsPersistent = true
+        };
 
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilPersistentTimer, GameVersion.BFBB, Platform.GameCube), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilNonPersistentCounter, GameVersion.BFBB, Platform.GameCube), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilTeleport, GameVersion.BFBB, Platform.GameCube), layer);
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilTaskBox, GameVersion.BFBB, Platform.GameCube), layer);
-        archive.AddNewAsset(legacyScript, layer);
+        archive.AddNewAssetHost(AssetHost.FromEvilHop(persistentSimp, GameVersion.BFBB, Platform.GameCube), layer);
 
         // Build a valid BFBB GameCube room buffer with visited header (bit 0 = 1) + 2 floats + enough zero bits for all assets.
         byte[] roomData = new byte[64];
@@ -864,7 +869,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         Assert.True(taskBoxState.RuntimePersistent);
         Assert.Single(taskBoxState.Fields); // State
 
-        Assert.Contains(state.Assets, a => a.AssetID == legacyScript.assetID);
+        Assert.Contains(state.Assets, a => a.AssetID == persistentSimp.Id.Value);
     }
 
     [Fact]
@@ -896,7 +901,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         grup.Items.Add(new AssetId(timrId));
         grup.Links.Add(new EvilLink { DestinationAssetId = new AssetId(simpId) });
 
-        var legacyMvpt = new AssetSIMP("BATCH_LEGACY_MVPT_01", Vector3.Zero, AssetTemplate.Simple_Object)
+        var legacyMvpt = new DynaEnemyIN2Rat("BATCH_LEGACY_MVPT_01", Vector3.Zero)
         {
             Links =
             [
@@ -944,7 +949,7 @@ public sealed class HeadlessAssetHostServicesTests : IDisposable
         var dupPlat = Assert.IsType<PlatformAsset>(dupPlatHost.EvilHopAsset);
         var dupTimr = Assert.IsType<TimerAsset>(dupTimrHost.EvilHopAsset);
         var dupGrup = Assert.IsType<GroupAsset>(dupGrupHost.EvilHopAsset);
-        var dupLegacy = Assert.IsType<AssetSIMP>(dupLegacyHost.LegacyAsset);
+        var dupLegacy = Assert.IsType<DynaEnemyIN2Rat>(dupLegacyHost.LegacyAsset);
 
         Assert.NotEqual(simpId, dupSimpHost.AssetID);
         Assert.Equal(externalModelId, ((IHasModel)dupSimp).ModelId.Value);

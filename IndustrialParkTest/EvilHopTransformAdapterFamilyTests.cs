@@ -474,7 +474,7 @@ public class EvilHopTransformAdapterFamilyTests
     {
         // Unsupported and non-EvilHop hosts return null
         Assert.Null(EvilHopAssetTransformAdapter.Create(null));
-        Assert.Null(EvilHopAssetTransformAdapter.Create(AssetHost.FromLegacy(new AssetSIMP("LEGACY", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube)));
+        Assert.Null(EvilHopAssetTransformAdapter.Create(AssetHost.FromLegacy(new AssetGeneric("LEGACY", AssetType.RawImage, []), Platform.GameCube)));
         Assert.Null(EvilHopAssetTransformAdapter.Create(CreateEvilHopHost(new SoundGroupAsset { Id = new AssetId(0x73000099u), Name = "UNSUPPORTED_SGRP" })));
 
         // 1. EntityAsset (SimpleObjectAsset) + UIAsset + UIFontAsset + TriggerAsset

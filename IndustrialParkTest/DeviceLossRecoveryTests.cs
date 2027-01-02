@@ -468,8 +468,7 @@ public class DeviceLossRecoveryTests
         var renderContext = new FakeRenderContext { WhiteDefault = whiteDefault };
 
         var rwtxAsset = CreateStubRwtxAsset(0x2001u, "crate_diff");
-        var nonRwtxAsset = (AssetSIMP)RuntimeHelpers.GetUninitializedObject(typeof(AssetSIMP));
-        nonRwtxAsset.assetID = 0x2002u;
+        var nonRwtxAsset = new AssetGeneric("non_rwtx", AssetType.RawImage, []) { assetID = 0x2002u };
 
         var openSession = new FakeArchiveSession { HasArchive = true };
         openSession.AssetList.Add(rwtxAsset);

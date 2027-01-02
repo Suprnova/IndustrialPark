@@ -181,7 +181,7 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
         Assert.False(archive.ContainsAssetWithType(AssetType.Boulder));
 
         // 1. AddNewAssetHost
-        var legacySimp = new AssetSIMP("SIMP_ADDED", new SharpVector3(1.5f, 0f, 0f), AssetTemplate.Simple_Object);
+        var legacySimp = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_ADDED", new SharpVector3(1.5f, 0f, 0f));
         legacySimp.SetGame(GameVersion.BFBB);
         var addedLegacyHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube, legacySimp.alignment);
         archive.AddNewAssetHost(addedLegacyHost, -1);
@@ -582,7 +582,7 @@ public sealed class RandomizableArchiveHostIndexTests : IDisposable
                         AssetType.Counter));
                     break;
                 default:
-                    assets.Add(new AssetSIMP($"SIMP_{i:D4}", new SharpVector3(i, 7f, 0f), AssetTemplate.Simple_Object));
+                    assets.Add(WaveCTestFixtures.CreateSimpleObjectRaw($"SIMP_{i:D4}", new SharpVector3(i, 7f, 0f)));
                     break;
             }
             i++;

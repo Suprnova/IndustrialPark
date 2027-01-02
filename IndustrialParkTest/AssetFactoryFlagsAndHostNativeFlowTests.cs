@@ -297,7 +297,8 @@ public class AssetFactoryFlagsAndHostNativeFlowTests
         var archive = CreateArchive(GameVersion.BFBB, Platform.GameCube);
         int defaultLayer = archive.AddLayer(LayerType.Default);
 
-        var simp = new AssetSIMP("promoted_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var simpHost = WaveCTestFixtures.CreateSimpleObjectHost("promoted_simp", SharpDX.Vector3.Zero, game: GameVersion.BFBB, platform: Platform.GameCube);
+        var simp = new AssetGeneric(simpHost.ToAssetRecord());
         simp.SetGame(GameVersion.BFBB);
 
         Asset returned = archive.AddNewAsset(simp, defaultLayer);

@@ -141,9 +141,9 @@ public sealed class EvilHopMotionAndTeleportParityTests
 
     private static IDisposable UseMovementPreview(bool enabled)
     {
-        bool previous = EntityRenderAdapter.MovementPreview;
-        EntityRenderAdapter.MovementPreview = enabled;
-        return new ActionDisposable(() => EntityRenderAdapter.MovementPreview = previous);
+        bool previous = EntityRenderAdapterHelpers.MovementPreview;
+        EntityRenderAdapterHelpers.MovementPreview = enabled;
+        return new ActionDisposable(() => EntityRenderAdapterHelpers.MovementPreview = previous);
     }
 
     private static void AssertMatrixClose(Matrix expected, Matrix actual, float epsilon = 1e-4f)

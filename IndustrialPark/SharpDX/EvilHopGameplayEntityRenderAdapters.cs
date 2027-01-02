@@ -200,7 +200,7 @@ public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapte
         if (!ShouldDraw(renderer))
             return null;
 
-        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        Matrix pickWorld = EntityRenderAdapterHelpers.MovementPreview ? LocalWorld(renderer) : world;
         BoundingBox pickBox = GetPickingBoundingBox(in pickWorld);
         return EntityRenderAdapterHelpers.RaycastModelOrPyramid(
             renderer,
@@ -217,7 +217,7 @@ public sealed class EvilHopPlayerEntityRenderAdapter : EvilHopEntityRenderAdapte
         if (!ShouldDraw(renderer))
             return null;
 
-        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        Matrix pickWorld = EntityRenderAdapterHelpers.MovementPreview ? LocalWorld(renderer) : world;
         return EntityRenderAdapterHelpers.RaycastModelOrPyramidAfterBoxCheck(
             renderer,
             ray,

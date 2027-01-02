@@ -173,8 +173,8 @@ public class GizmoDecompositionTests
     {
         var renderContext = new FakeRenderContext();
         var session = new FakeArchiveSession();
-        var simp = new AssetSIMP("noop_simp", new Vector3(1.25f, 2.5f, 3.75f), AssetTemplate.Null);
-        var dependentSfx = new AssetSIMP("noop_dep_sfx", Vector3.Zero, AssetTemplate.Null);
+        var simp = new DynaEnemyIN2Rat("noop_simp", new Vector3(1.25f, 2.5f, 3.75f));
+        var dependentSfx = new DynaEnemyIN2Rat("noop_dep_sfx", Vector3.Zero);
         session.SelectedAssetList.Add(simp);
         session.RegisterAssetId(simp.assetID);
         session.DependentAssetsToReturn.Add(dependentSfx);
@@ -212,7 +212,7 @@ public class GizmoDecompositionTests
     {
         var renderContext = new FakeRenderContext();
         var session = new FakeArchiveSession();
-        var simp = new AssetSIMP("noop_zero_delta_simp", new Vector3(1.3f, 2.7f, 3.1f), AssetTemplate.Null);
+        var simp = new DynaEnemyIN2Rat("noop_zero_delta_simp", new Vector3(1.3f, 2.7f, 3.1f));
         session.SelectedAssetList.Add(simp);
         session.RegisterAssetId(simp.assetID);
 
@@ -262,7 +262,7 @@ public class GizmoDecompositionTests
             Shape = new EvilVolumeAsset.Bound.Box { Lower = new NumVector3(18f, 3f, -12f), Upper = new NumVector3(22f, 7f, -8f) }
         };
 
-        var rotatedSimp = new AssetSIMP("simp_rotated", new Vector3(-50f, 10f, 30f), AssetTemplate.Null)
+        var rotatedSimp = new DynaEnemyIN2Rat("simp_rotated", new Vector3(-50f, 10f, 30f))
         {
             Yaw = 45f,
             Pitch = 20f,
@@ -287,7 +287,7 @@ public class GizmoDecompositionTests
     [Fact]
     public void ScaleMode_MixedRotatedScalableFirstAndVolumeBox_AlignsCenterAndRotationToScalable()
     {
-        var rotatedSimp = new AssetSIMP("simp_primary_rot", new Vector3(-50f, 10f, 30f), AssetTemplate.Null)
+        var rotatedSimp = new DynaEnemyIN2Rat("simp_primary_rot", new Vector3(-50f, 10f, 30f))
         {
             Yaw = 45f,
             Pitch = 20f,
@@ -406,7 +406,7 @@ public class GizmoDecompositionTests
     [Fact]
     public void PositionMode_MidDragGridToggle_ProducesDriftFreeResultsForEntitiesAndBoxes()
     {
-        var simpToggle = new AssetSIMP("simp_pos_toggle", new Vector3(0.2f, 0f, 0f), AssetTemplate.Null);
+        var simpToggle = new DynaEnemyIN2Rat("simp_pos_toggle", new Vector3(0.2f, 0f, 0f));
         var trigToggle = new EvilTriggerAsset
         {
             Id = new EvilAssetId(BKDRHash.Calculate("trig_pos_toggle")),
@@ -424,7 +424,7 @@ public class GizmoDecompositionTests
             Shape = vboxToggle
         };
 
-        var simpRef = new AssetSIMP("simp_pos_ref", new Vector3(0.2f, 0f, 0f), AssetTemplate.Null);
+        var simpRef = new DynaEnemyIN2Rat("simp_pos_ref", new Vector3(0.2f, 0f, 0f));
         var trigRef = new EvilTriggerAsset
         {
             Id = new EvilAssetId(BKDRHash.Calculate("trig_pos_ref")),
@@ -541,8 +541,8 @@ public class GizmoDecompositionTests
     [Fact]
     public void RotationSingleAxisMode_MidDragGridToggle_ProducesDriftFreeResults()
     {
-        var simpToggle = new AssetSIMP("simp_rot_toggle", Vector3.Zero, AssetTemplate.Null) { Yaw = 5f };
-        var simpRef = new AssetSIMP("simp_rot_ref", Vector3.Zero, AssetTemplate.Null) { Yaw = 5f };
+        var simpToggle = new DynaEnemyIN2Rat("simp_rot_toggle", Vector3.Zero) { Yaw = 5f };
+        var simpRef = new DynaEnemyIN2Rat("simp_rot_ref", Vector3.Zero) { Yaw = 5f };
 
         var toggleManager = new GizmoManager(() => [AssetHost.FromLegacy(simpToggle, Platform.GameCube)], Vector3.One)
         {
@@ -635,7 +635,7 @@ public class GizmoDecompositionTests
     public void GizmoPlacementCalculator_CategorizesSelectionAndPlacesAllModesHeadlessly()
     {
         var calculator = new GizmoPlacementCalculator();
-        var simp = new AssetSIMP("calc_simp", new Vector3(10f, 2f, 3f), AssetTemplate.Null) { Yaw = 90f };
+        var simp = new DynaEnemyIN2Rat("calc_simp", new Vector3(10f, 2f, 3f)) { Yaw = 90f };
         var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
         var camHost = WaveCTestFixtures.CreateCameraHost("calc_cam", new Vector3(1f, 2f, 3f));
         var volu = new EvilVolumeAsset
@@ -683,8 +683,8 @@ public class GizmoDecompositionTests
         var placement = new GizmoPlacementCalculator();
         var renderContext = new FakeRenderContext();
         var archiveSession = new FakeArchiveSession();
-        var simp = new AssetSIMP("session_simp", new Vector3(3f, 4f, 5f), AssetTemplate.Null);
-        var depSfx = new AssetSIMP("session_dep_sfx", Vector3.Zero, AssetTemplate.Null);
+        var simp = new DynaEnemyIN2Rat("session_simp", new Vector3(3f, 4f, 5f));
+        var depSfx = new DynaEnemyIN2Rat("session_dep_sfx", Vector3.Zero);
         archiveSession.SelectedAssetList.Add(simp);
         archiveSession.DependentAssetsToReturn.Add(depSfx);
 
@@ -771,7 +771,7 @@ public class GizmoDecompositionTests
     {
         var calculator = new GizmoPlacementCalculator();
         var trigHost = WaveCTestFixtures.CreateTriggerHost("calc_local_trig", EvilTriggerAsset.Shape.Box, Vector3.Zero);
-        var simpHost = AssetHost.FromLegacy(new AssetSIMP("calc_local_simp", new Vector3(5f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var simpHost = WaveCTestFixtures.CreateSimpleObjectHost("calc_local_simp", new Vector3(5f, 0f, 0f));
 
         calculator.RefreshSelectedHosts([trigHost]);
         var active = calculator.UpdateActiveGizmos(GizmoMode.PositionLocal, new Vector3(0f, 0f, -10f), out _);
@@ -790,11 +790,11 @@ public class GizmoDecompositionTests
     {
         var renderContext = new FakeRenderContext();
         var archiveSession = new FakeArchiveSession();
-        var simp = new AssetSIMP("rot_cache_simp", Vector3.Zero, AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("rot_cache_simp", Vector3.Zero)
         {
             Yaw = 30f, Pitch = 15f, Roll = 45f
         };
-        var depSfx = new AssetSIMP("rot_cache_dep_sfx", Vector3.Zero, AssetTemplate.Null);
+        var depSfx = new DynaEnemyIN2Rat("rot_cache_dep_sfx", Vector3.Zero);
         archiveSession.SelectedAssetList.Add(simp);
         archiveSession.DependentAssetsToReturn.Add(depSfx);
 
@@ -826,8 +826,8 @@ public class GizmoDecompositionTests
     {
         var renderContext = new FakeRenderContext();
         var archiveSession = new FakeArchiveSession();
-        var simp = new AssetSIMP("skip_zero_simp", Vector3.Zero, AssetTemplate.Null);
-        var depSfx = new AssetSIMP("skip_zero_dep_sfx", Vector3.Zero, AssetTemplate.Null);
+        var simp = new DynaEnemyIN2Rat("skip_zero_simp", Vector3.Zero);
+        var depSfx = new DynaEnemyIN2Rat("skip_zero_dep_sfx", Vector3.Zero);
         archiveSession.SelectedAssetList.Add(simp);
         archiveSession.DependentAssetsToReturn.Add(depSfx);
 
@@ -924,8 +924,8 @@ public class GizmoDecompositionTests
         var factory = new CountingTransformAdapterFactory();
         var calculator = new GizmoPlacementCalculator(transformAdapterFactory: factory);
 
-        var host1 = AssetHost.FromLegacy(new AssetSIMP("idle_1", new Vector3(0f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
-        var host2 = AssetHost.FromLegacy(new AssetSIMP("idle_2", new Vector3(10f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var host1 = WaveCTestFixtures.CreateSimpleObjectHost("idle_1", new Vector3(0f, 0f, 0f));
+        var host2 = WaveCTestFixtures.CreateSimpleObjectHost("idle_2", new Vector3(10f, 0f, 0f));
 
         calculator.RefreshSelectedHosts([host1, host2]);
 
@@ -1018,7 +1018,7 @@ public class GizmoDecompositionTests
     [Fact]
     public void PositionMode_ExternalPositionEdit_InvalidatesCacheAndUpdatesRayPicking()
     {
-        var simp = new AssetSIMP("ext_pos_simp", new Vector3(0f, 0f, 0f), AssetTemplate.Null);
+        var simp = new DynaEnemyIN2Rat("ext_pos_simp", new Vector3(0f, 0f, 0f));
         var manager = new GizmoManager(() => [AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
@@ -1049,7 +1049,7 @@ public class GizmoDecompositionTests
     [Fact]
     public void RotationMode_ExternalEntityAndCameraEdits_InvalidateCacheAndUpdateRayPicking()
     {
-        var simp = new AssetSIMP("ext_rot_simp", new Vector3(1f, 2f, 3f), AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("ext_rot_simp", new Vector3(1f, 2f, 3f))
         {
             Yaw = 10f,
             Pitch = 0f,
@@ -1119,7 +1119,7 @@ public class GizmoDecompositionTests
     public void PositionLocalMode_ExternalEntityBoxAndCanMoveEdits_InvalidateCacheWithoutIdleBoundsCalls()
     {
         // 1. Single entity external position & rotation edit
-        var simp = new AssetSIMP("ext_local_simp", new Vector3(2f, 0f, 0f), AssetTemplate.Null) { Yaw = 0f };
+        var simp = new DynaEnemyIN2Rat("ext_local_simp", new Vector3(2f, 0f, 0f)) { Yaw = 0f };
         var entityManager = new GizmoManager(() => [AssetHost.FromLegacy(simp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.PositionLocal
@@ -1209,7 +1209,7 @@ public class GizmoDecompositionTests
     [Fact]
     public void ScaleMode_ExternalTransformAndBoxBoundsEdits_InvalidateCacheWithoutIdleBoundsCalls()
     {
-        var simp = new AssetSIMP("ext_scale_simp", new Vector3(3f, 4f, 5f), AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("ext_scale_simp", new Vector3(3f, 4f, 5f))
         {
             Yaw = 15f,
             ScaleX = 1f,
@@ -1284,7 +1284,7 @@ public class GizmoDecompositionTests
             Positional = false
         };
         var sfxHost = AssetHost.FromEvilHop(sfx, GameVersion.BFBB, Platform.GameCube);
-        var simp = new AssetSIMP("prec_simp", new Vector3(30f, 0f, 0f), AssetTemplate.Null);
+        var simp = new DynaEnemyIN2Rat("prec_simp", new Vector3(30f, 0f, 0f));
         var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
 
         var manager = new GizmoManager(() => [sfxHost, simpHost], Vector3.One)
@@ -1304,8 +1304,8 @@ public class GizmoDecompositionTests
         Assert.Equal(new Vector3(-20f, 2f, 5f), switchedGizmos[3].Position);
 
         // Case 2: Earlier target gains HasBoxBounds (false -> true)
-        var host0 = AssetHost.FromLegacy(new AssetSIMP("prec_box_0", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var host1 = AssetHost.FromLegacy(new AssetSIMP("prec_box_1", new Vector3(40f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var host0 = WaveCTestFixtures.CreateSimpleObjectHost("prec_box_0", Vector3.Zero);
+        var host1 = WaveCTestFixtures.CreateSimpleObjectHost("prec_box_1", new Vector3(40f, 0f, 0f));
 
         var adapter0 = new MutableTransformAdapter
         {
@@ -1351,8 +1351,8 @@ public class GizmoDecompositionTests
     [Fact]
     public void GizmoManager_InvalidatePlacementCache_RecomputesMultiAssetBoundsWithFixedPositionsAndUpdatesRayPicking()
     {
-        var host1 = AssetHost.FromLegacy(new AssetSIMP("inv_multi_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var host2 = AssetHost.FromLegacy(new AssetSIMP("inv_multi_2", new Vector3(10f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var host1 = WaveCTestFixtures.CreateSimpleObjectHost("inv_multi_1", Vector3.Zero);
+        var host2 = WaveCTestFixtures.CreateSimpleObjectHost("inv_multi_2", new Vector3(10f, 0f, 0f));
 
         var adapter1 = new MutableTransformAdapter
         {
@@ -1473,8 +1473,8 @@ public class GizmoDecompositionTests
         var camPos = new Vector3(0f, 0f, -15f);
 
         // 1. GizmoMode.Position with duplicate target host, shared linked marker, and selected marker
-        var posHost1 = AssetHost.FromLegacy(new AssetSIMP("order_pos_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var posHost2 = AssetHost.FromLegacy(new AssetSIMP("order_pos_2", new Vector3(2f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var posHost1 = WaveCTestFixtures.CreateSimpleObjectHost("order_pos_1", Vector3.Zero);
+        var posHost2 = WaveCTestFixtures.CreateSimpleObjectHost("order_pos_2", new Vector3(2f, 0f, 0f));
         var sharedMarker = WaveCTestFixtures.CreateMarkerHost("order_shared_mrkr", new Vector3(4f, 0f, 0f));
         var marker2 = WaveCTestFixtures.CreateMarkerHost("order_mrkr_2", new Vector3(6f, 0f, 0f));
 
@@ -1548,7 +1548,7 @@ public class GizmoDecompositionTests
         Assert.Equal([boxHost], localBoxArchive.RetainedHostCommits[0].ToList());
 
         // 4. GizmoMode.Rotation (rotatable entities followed by cameras, deduplicated)
-        var rotHost = AssetHost.FromLegacy(new AssetSIMP("order_rot_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var rotHost = WaveCTestFixtures.CreateSimpleObjectHost("order_rot_1", Vector3.Zero);
         var camHost = WaveCTestFixtures.CreateCameraHost("order_rot_cam", Vector3.Zero);
         var rotAdapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
         {
@@ -1567,7 +1567,7 @@ public class GizmoDecompositionTests
         Assert.Equal([rotHost, camHost], rotArchive.RetainedHostCommits[0].ToList());
 
         // 5. GizmoMode.Scale (scalable entities followed by box targets, deduplicated)
-        var scaleHost = AssetHost.FromLegacy(new AssetSIMP("order_scale_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var scaleHost = WaveCTestFixtures.CreateSimpleObjectHost("order_scale_1", Vector3.Zero);
         var scaleAdapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
         {
             [scaleHost] = new MutableTransformAdapter { Host = scaleHost, AssetID = scaleHost.AssetID, CanScale = true },
@@ -1589,12 +1589,12 @@ public class GizmoDecompositionTests
     public void GizmoDragSession_CaptureDragDependentHosts_DeduplicatesSharedLinkedMarkersCallbackAndMultiSessionHosts()
     {
         var camPos = new Vector3(0f, 0f, -15f);
-        var target1 = AssetHost.FromLegacy(new AssetSIMP("dep_target_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var target2 = AssetHost.FromLegacy(new AssetSIMP("dep_target_2", new Vector3(2f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
-        var sharedMarker = AssetHost.FromLegacy(new AssetSIMP("dep_shared_mrkr", new Vector3(4f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
-        var depSfx1 = AssetHost.FromLegacy(new AssetSIMP("dep_sfx_1", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var depSfx2 = AssetHost.FromLegacy(new AssetSIMP("dep_sfx_2", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
-        var depSfx3 = AssetHost.FromLegacy(new AssetSIMP("dep_sfx_3", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var target1 = WaveCTestFixtures.CreateSimpleObjectHost("dep_target_1", Vector3.Zero);
+        var target2 = WaveCTestFixtures.CreateSimpleObjectHost("dep_target_2", new Vector3(2f, 0f, 0f));
+        var sharedMarker = AssetHost.FromLegacy(new DynaEnemyIN2Rat("dep_shared_mrkr", new Vector3(4f, 0f, 0f)), Platform.GameCube);
+        var depSfx1 = AssetHost.FromLegacy(new DynaEnemyIN2Rat("dep_sfx_1", Vector3.Zero), Platform.GameCube);
+        var depSfx2 = AssetHost.FromLegacy(new DynaEnemyIN2Rat("dep_sfx_2", Vector3.Zero), Platform.GameCube);
+        var depSfx3 = AssetHost.FromLegacy(new DynaEnemyIN2Rat("dep_sfx_3", Vector3.Zero), Platform.GameCube);
 
         var adapters = new Dictionary<AssetHost, IAssetTransformAdapter>(ReferenceEqualityComparer.Instance)
         {
@@ -1666,9 +1666,7 @@ public class GizmoDecompositionTests
         var adapters = new Dictionary<AssetHost, IAssetTransformAdapter>(targetCount, ReferenceEqualityComparer.Instance);
         for (int i = 0; i < targetCount; i++)
         {
-            var host = AssetHost.FromLegacy(
-                new AssetSIMP($"large_simp_{i}", new Vector3(i, 1f, 0f), AssetTemplate.Null),
-                Platform.GameCube);
+            var host = WaveCTestFixtures.CreateSimpleObjectHost($"large_simp_{i}", new Vector3(i, 1f, 0f));
             var marker = markers[i / 2];
             targets[i] = host;
             adapters[host] = new MutableTransformAdapter

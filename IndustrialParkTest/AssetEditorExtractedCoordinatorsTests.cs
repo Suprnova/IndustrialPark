@@ -60,7 +60,7 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.False(InternalEditorActionHelper.CanDockAssetEditor((AssetHost)null));
 
         var legacySound = new AssetSound("LEGACY_SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []);
-        var legacyFog = new AssetSIMP("LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyFog = new DynaEnemyIN2Rat("LEGACY_SIMP", SharpDX.Vector3.Zero);
         var legacyJspInfo = new AssetJSP_INFO("LEGACY_JSP_INFO", GameVersion.BFBB, Platform.GameCube);
 
         Assert.False(InternalEditorActionHelper.CanDockAssetEditor(legacySound));
@@ -393,10 +393,10 @@ public sealed class AssetEditorExtractedCoordinatorsTests
     [Fact]
     public void AssetEditorFactory_ResolvesAndMatchesEvilHopAndLegacyHosts()
     {
-        var legacyFog = new AssetSIMP("LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyFog = new DynaEnemyIN2Rat("LEGACY_SIMP", SharpDX.Vector3.Zero);
         var legacyHost1 = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
         var legacyHost2 = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
-        var otherLegacyHost = AssetHost.FromLegacy(new AssetSIMP("OTHER_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube);
+        var otherLegacyHost = AssetHost.FromLegacy(new DynaEnemyIN2Rat("OTHER_SIMP", SharpDX.Vector3.Zero), Platform.GameCube);
 
         var evilText = new TextAsset { Id = new AssetId(0x92000001u), Name = "EVIL_TEXT" };
         var evilHost1 = AssetHost.FromEvilHop(evilText, GameVersion.BFBB, Platform.GameCube);
@@ -425,7 +425,7 @@ public sealed class AssetEditorExtractedCoordinatorsTests
     {
         var evilA = AssetHost.FromEvilHop(new TextAsset { Id = new AssetId(0x93000001u), Name = "EVIL_A" }, GameVersion.BFBB, Platform.GameCube);
         var evilADup = AssetHost.FromEvilHop(evilA.EvilHopAsset, GameVersion.BFBB, Platform.GameCube);
-        var legacyFog = new AssetSIMP("LEGACY_B", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyFog = new DynaEnemyIN2Rat("LEGACY_B", SharpDX.Vector3.Zero);
         var legacyB = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
         var legacyBDup = AssetHost.FromLegacy(legacyFog, Platform.GameCube);
         var legacySound = AssetHost.FromLegacy(new AssetSound("SND", AssetType.Sound, GameVersion.BFBB, Platform.GameCube, []), Platform.GameCube);
@@ -897,8 +897,8 @@ public sealed class AssetEditorExtractedCoordinatorsTests
     [Fact]
     public void ReferenceGridWindow_ResolveShouldSerializeComponent_HandlesSingleAndMultiSelectMergedDescriptors()
     {
-        var asset1 = new AssetSIMP("multi_simp_1", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
-        var asset2 = new AssetSIMP("multi_simp_2", new SharpDX.Vector3(1f, 0f, 0f), AssetTemplate.Simple_Object);
+        var asset1 = new DynaEnemyIN2Rat("multi_simp_1", SharpDX.Vector3.Zero);
+        var asset2 = new DynaEnemyIN2Rat("multi_simp_2", new SharpDX.Vector3(1f, 0f, 0f));
         var desc1 = DynamicTypeDescriptor.Create(asset1);
         var desc2 = DynamicTypeDescriptor.Create(asset2);
         var selectedObjects = new object[] { desc1, desc2 };
@@ -908,7 +908,7 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         var nestedPropertyItem = new StubGridItem(GridItemType.Property, parent: rootItem, value: asset1);
 
         // Single-select unwraps ICustomTypeDescriptor to the underlying asset
-        PropertyDescriptor modelProp = ((ICustomTypeDescriptor)desc1).GetProperties()[nameof(IndustrialPark.Assets.EntityAsset.Model)];
+        PropertyDescriptor modelProp = ((ICustomTypeDescriptor)desc1).GetProperties()[nameof(IndustrialPark.Assets.DynaEnemy.Model)];
         Assert.NotNull(modelProp);
         object singleTarget = ReferenceGridWindow.ResolveShouldSerializeComponent(
             modelProp,
@@ -918,7 +918,7 @@ public sealed class AssetEditorExtractedCoordinatorsTests
         Assert.Same(asset1, singleTarget);
 
         // Multi-select passes the SelectedObjects array so MergePropertyDescriptor.ShouldSerializeValue does not throw InvalidCastException
-        var mergedProp = new ArrayExpectingPropertyDescriptor(nameof(IndustrialPark.Assets.EntityAsset.Model));
+        var mergedProp = new ArrayExpectingPropertyDescriptor(nameof(IndustrialPark.Assets.DynaEnemy.Model));
         object multiTarget = ReferenceGridWindow.ResolveShouldSerializeComponent(
             mergedProp,
             selectedObject: desc1,

@@ -507,7 +507,7 @@ public class HostSelectionAndTransformAdapterTests
         var evilSimp = (SimpleObjectAsset)evilHost.EvilHopAsset;
         evilSimp.Position = new NumVector3(0f, 0f, 0f);
 
-        var legacySimp = new AssetSIMP("MIXED_LEGACY_SIMP", new Vector3(4f, 0f, 0f), AssetTemplate.Null);
+        var legacySimp = new DynaEnemyIN2Rat("MIXED_LEGACY_SIMP", new Vector3(4f, 0f, 0f));
         var legacyHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube);
 
         session.SelectedHostList.Add(evilHost);

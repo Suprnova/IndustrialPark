@@ -15,21 +15,6 @@ namespace IndustrialParkTest;
 
 public class GizmoTransformHelperTests
 {
-    private sealed class StubVolumeAsset : IVolumeAsset
-    {
-        public AssetSingle MinimumX { get; set; }
-        public AssetSingle MinimumY { get; set; }
-        public AssetSingle MinimumZ { get; set; }
-        public AssetSingle MaximumX { get; set; }
-        public AssetSingle MaximumY { get; set; }
-        public AssetSingle MaximumZ { get; set; }
-
-        public void ApplyScale(Vector3 scale, float singleFactor) { }
-        public BoundingBox GetBoundingBox() => new BoundingBox(
-            new Vector3(MinimumX, MinimumY, MinimumZ),
-            new Vector3(MaximumX, MaximumY, MaximumZ));
-    }
-
     [Fact]
     public void ComputeScaleAllFactor_HandlesZeroNaNAndClamping()
     {
@@ -42,29 +27,6 @@ public class GizmoTransformHelperTests
         float minExpected = MathF.Exp(-GizmoTransformEngine.MaxScaleAllExponent);
         Assert.Equal(maxExpected, GizmoScaleTransformHelper.ComputeScaleAllFactor(10000f), 2);
         Assert.Equal(minExpected, GizmoScaleTransformHelper.ComputeScaleAllFactor(-10000f), 6);
-    }
-
-    [Fact]
-    public void SetNormalizedAxisBounds_NormalizesOrderAcrossAllAxes()
-    {
-        var box = new StubVolumeAsset
-        {
-            MinimumX = 0f, MaximumX = 2f,
-            MinimumY = 0f, MaximumY = 2f,
-            MinimumZ = 0f, MaximumZ = 2f,
-        };
-
-        GizmoScaleTransformHelper.SetNormalizedAxisBounds(box, GizmoType.ScaleX, 10f, 5f);
-        Assert.Equal(5f, (float)box.MinimumX, 4);
-        Assert.Equal(10f, (float)box.MaximumX, 4);
-
-        GizmoScaleTransformHelper.SetNormalizedAxisBounds(box, GizmoType.Y, -3f, -8f);
-        Assert.Equal(-8f, (float)box.MinimumY, 4);
-        Assert.Equal(-3f, (float)box.MaximumY, 4);
-
-        GizmoScaleTransformHelper.SetNormalizedAxisBounds(box, GizmoType.MinZ, 4f, 1f);
-        Assert.Equal(1f, (float)box.MinimumZ, 4);
-        Assert.Equal(4f, (float)box.MaximumZ, 4);
     }
 
     [Fact]

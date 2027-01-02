@@ -425,10 +425,10 @@ public class RenderHotPathOptimizationTests
     [Fact]
     public void DriverChains_CyclicLegacyAndEvilHop_TerminateSafelyWithoutLeakingStateOrAllocating()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             var context = new MixedArchiveContext();
             var assetRenderer = new AssetRenderer(null, findWhoTargets: null, archiveContext: context)
@@ -436,21 +436,6 @@ public class RenderHotPathOptimizationTests
                 PauseMatrixRecalculation = true
             };
             var sharpRenderer = CreateHeadlessSharpRenderer(assetRenderer: assetRenderer);
-
-            // Legacy cycle: simpA -> simpB -> simpA
-            var simpA = new AssetSIMP("LEGACY_CYCLE_A", new Vector3(1f, 2f, 3f), AssetTemplate.Null) { assetID = 0x63000001u };
-            var simpB = new AssetSIMP("LEGACY_CYCLE_B", new Vector3(4f, 5f, 6f), AssetTemplate.Null) { assetID = 0x63000002u };
-            simpA.Links = [CreateLegacyDrivenByLink(simpB.assetID)];
-            simpB.Links = [CreateLegacyDrivenByLink(simpA.assetID)];
-            context.AddLegacy(simpA);
-            context.AddLegacy(simpB);
-
-            var legacyAdapterA = EntityRenderAdapter.Create(simpA, assetRenderer, context);
-            var legacyAdapterB = EntityRenderAdapter.Create(simpB, assetRenderer, context);
-            assetRenderer.AddRenderAdapter(legacyAdapterA);
-            assetRenderer.AddRenderAdapter(legacyAdapterB);
-            legacyAdapterA.CalculateTransformation(null);
-            legacyAdapterB.CalculateTransformation(null);
 
             // EvilHop cycle: evilA -> evilB -> evilA
             var evilA = new SimpleObjectAsset
@@ -483,12 +468,9 @@ public class RenderHotPathOptimizationTests
             evilAdapterB.CalculateTransformation(null);
 
             // Warm up driver adapter caches and thread-static visited pool.
-            Matrix legacyWarmA = legacyAdapterA.LocalWorld(sharpRenderer);
-            Matrix legacyWarmB = legacyAdapterB.LocalWorld(sharpRenderer);
             Matrix evilWarmA = evilAdapterA.LocalWorld(sharpRenderer);
             Matrix evilWarmB = evilAdapterB.LocalWorld(sharpRenderer);
 
-            Assert.True(float.IsFinite(legacyWarmA.M41) && float.IsFinite(legacyWarmB.M41));
             Assert.True(float.IsFinite(evilWarmA.M41) && float.IsFinite(evilWarmB.M41));
 
             // Repeated calls must return identical results (no leaked visited IDs) and allocate 0 bytes.
@@ -497,11 +479,9 @@ public class RenderHotPathOptimizationTests
                 {
                     for (int i = 0; i < 32; i++)
                     {
-                        Matrix m1 = legacyAdapterA.LocalWorld(sharpRenderer);
-                        Matrix m2 = legacyAdapterB.LocalWorld(sharpRenderer);
                         Matrix m3 = evilAdapterA.LocalWorld(sharpRenderer);
                         Matrix m4 = evilAdapterB.LocalWorld(sharpRenderer);
-                        if (m1 != legacyWarmA || m2 != legacyWarmB || m3 != evilWarmA || m4 != evilWarmB)
+                        if (m3 != evilWarmA || m4 != evilWarmB)
                             throw new InvalidOperationException("Driver traversal result drifted across calls.");
                     }
                 },
@@ -509,7 +489,7 @@ public class RenderHotPathOptimizationTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 

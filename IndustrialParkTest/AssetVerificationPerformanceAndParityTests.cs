@@ -89,7 +89,7 @@ public sealed class AssetVerificationPerformanceAndParityTests
         public Collection<NestedNode> NestedCollection { get; set; }
         public IEnumerable NonGenericEnumerable => YieldMixedItems();
 
-        public AssetSIMP NestedContainer { get; set; }
+        public DynaSceneProperties NestedContainer { get; set; }
 
         [IgnoreVerification]
         public AssetId IgnoredId { get; set; }
@@ -302,7 +302,7 @@ public sealed class AssetVerificationPerformanceAndParityTests
             DefaultNestedImmutableArray = default,
             NestedCollection = [new NestedNode { NodeRef = new AssetId(missingNestedCol), RequiredNodeRef = new AssetId(existingId) }],
             MixedNonGenericMissingId = missingMixedNonGen,
-            NestedContainer = new AssetSIMP("SAMPLE_CNTR", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingNestedContainerRef }] },
+            NestedContainer = new DynaSceneProperties("SAMPLE_CNTR") { Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingNestedContainerRef }] },
             IgnoredId = new AssetId(0xDEAD9999u),
         };
 

@@ -511,7 +511,7 @@ public sealed class MonsterTokenLookupOptimizationTests : IDisposable
         var texCape = new AssetWithData("cape_tex_01.RW3", AssetType.Texture, [5, 6, 7, 8]);
         var texSlime = new AssetWithData("slime_tex_01.RW3", AssetType.Texture, [9, 10, 11, 12]);
         var texUpper = new AssetWithData("GHOST_TEX_01.RW3", AssetType.Texture, [13, 14, 15, 16]);
-        var filler = new AssetSIMP("SIMP_01", new SharpVector3(1f, 2f, 3f), AssetTemplate.Simple_Object);
+        var filler = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_01", new SharpVector3(1f, 2f, 3f));
 
         WriteSyntheticHip(
             path,

@@ -354,7 +354,7 @@ public class RenderAdapterParityAndDriverTrackerTests
     [Fact]
     public void EvilHopRingDynaRenderAdapter_DrivenLocalWorld_UsesDriverAttachmentTrackerAndInvalidatesOnVersionChange()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var context = new DictionaryArchiveContext();
@@ -383,7 +383,7 @@ public class RenderAdapterParityAndDriverTrackerTests
             var ringAdapter = new EvilHopRingDynaRenderAdapter(ringHost, ring, context);
             ringAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             // Before driver is registered in AssetRenderer, ring falls back to static world
             Assert.Equal(ringAdapter.World, ringAdapter.LocalWorld(renderer));
@@ -405,7 +405,7 @@ public class RenderAdapterParityAndDriverTrackerTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 }

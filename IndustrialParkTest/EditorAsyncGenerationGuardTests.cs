@@ -49,10 +49,10 @@ public sealed class EditorAsyncGenerationGuardTests
         RunOnSta(() =>
         {
             var ct = TestContext.Current.CancellationToken;
-            var initialAsset = new AssetSIMP("guarded_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
-            var replacement1 = new AssetSIMP("guarded_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
-            var replacement2 = new AssetSIMP("guarded_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
-            var replacement3 = new AssetSIMP("guarded_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+            var initialAsset = new DynaEnemyIN2Rat("guarded_simp", SharpDX.Vector3.Zero);
+            var replacement1 = new DynaEnemyIN2Rat("guarded_simp", SharpDX.Vector3.Zero);
+            var replacement2 = new DynaEnemyIN2Rat("guarded_simp", SharpDX.Vector3.Zero);
+            var replacement3 = new DynaEnemyIN2Rat("guarded_simp", SharpDX.Vector3.Zero);
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new GuardedTestEditor(initialAsset, archiveEditor);
@@ -190,7 +190,7 @@ public sealed class EditorAsyncGenerationGuardTests
                 EditorModalContext preModalContext = editor.CaptureModalContext();
                 Assert.True(editor.CanContinueModalAction(preModalContext));
 
-                editor.SetAsset(new AssetSIMP("guarded_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object));
+                editor.SetAsset(new DynaEnemyIN2Rat("guarded_simp", SharpDX.Vector3.Zero));
                 Assert.False(editor.CanContinueModalAction(preModalContext));
 
                 bool workExecuted = false;
@@ -221,7 +221,7 @@ public sealed class EditorAsyncGenerationGuardTests
         RunOnSta(() =>
         {
             var ct = TestContext.Current.CancellationToken;
-            var textAsset = new AssetSIMP("archive_guard_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+            var textAsset = new DynaEnemyIN2Rat("archive_guard_simp", SharpDX.Vector3.Zero);
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             Archive originalArchive = archiveEditor.archive;

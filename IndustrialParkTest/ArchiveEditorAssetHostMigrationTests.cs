@@ -99,7 +99,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         Assert.Empty(hostRemoved);
 
         // 3. Add legacy asset via Add(Asset) -> both AssetAdded and HostAdded fire.
-        var counter = new AssetSIMP("EVENT_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var counter = new DynaEnemyIN2Rat("EVENT_SIMP", Vector3.Zero);
         counter.SetGame(GameVersion.BFBB);
         repository.Add(counter);
 
@@ -203,7 +203,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         slideFixture.Id = new AssetId(new AssetID("ICE_SLIDE_PROP"));
         var nativeHost = AssetHost.FromEvilHop(slideFixture, GameVersion.Incredibles, Platform.GameCube);
 
-        var legacyTrigger = new AssetSIMP("BOX_TRIGGER_01", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyTrigger = new DynaEnemyIN2Rat("BOX_TRIGGER_01", Vector3.Zero);
         legacyTrigger.SetGame(GameVersion.Incredibles);
         var legacyHost = AssetHost.FromLegacy(legacyTrigger, Platform.GameCube);
 
@@ -291,7 +291,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
         var slideFixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.SlideProperty, GameVersion.Incredibles, Platform.GameCube);
         var nativeHost = AssetHost.FromEvilHop(slideFixture, GameVersion.Incredibles, Platform.GameCube);
 
-        var legacyCounter = new AssetSIMP("SEL_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyCounter = new DynaEnemyIN2Rat("SEL_SIMP", Vector3.Zero);
         legacyCounter.SetGame(GameVersion.Incredibles);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
 
@@ -490,7 +490,7 @@ public sealed class ArchiveEditorAssetHostMigrationTests : IDisposable
     {
         var archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "direct_mutation_test", false, false, false);
         int layer = archive.AddLayer();
-        var legacy = new AssetSIMP("trig_old_name", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacy = new DynaEnemyIN2Rat("trig_old_name", Vector3.Zero);
         archive.AddNewAssetHost(AssetHost.FromLegacy(legacy, archive.Platform), layer);
 
         AssetHost legacyHost = archive.GetHost(legacy.assetID);

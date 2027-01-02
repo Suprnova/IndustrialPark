@@ -229,14 +229,6 @@ public sealed class AssetRendererRegistriesAndTeardownTests
         return AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube);
     }
 
-    private static (AssetHost Host, AssetSIMP Legacy) CreateLegacySimpleHost(string name, uint modelId)
-    {
-        var simp = new AssetSIMP(name, Vector3.Zero, AssetTemplate.Simple_Object);
-        simp.SetGame(GameVersion.BFBB);
-        simp.Model = modelId;
-        return (AssetHost.FromLegacy(simp, Platform.GameCube), simp);
-    }
-
     [Fact]
     public void RenderAdapterModelIndex_DeduplicatesModelIdsAndHandlesOverflowBeyondTwoIds()
     {
@@ -853,12 +845,12 @@ public sealed class AssetRendererRegistriesAndTeardownTests
             renderer.RegisterSubscriptions(archive);
 
             var evilHost = CreateEvilHopSimpleHost("UNREG_EVIL_SIMP", 0x62000001u);
-            var (legacyHost, legacySimp) = CreateLegacySimpleHost("UNREG_LEGACY_SIMP", 0x62000002u);
+            var secondHost = CreateEvilHopSimpleHost("UNREG_SECOND_SIMP", 0x62000002u);
             archive.AddNewAssetHost(evilHost, 0);
-            archive.AddNewAssetHost(legacyHost, 0);
+            archive.AddNewAssetHost(secondHost, 0);
 
             Assert.Equal(1, renderer.GetActiveSubscriptionCount(evilHost.AssetID));
-            Assert.Equal(1, renderer.GetActiveSubscriptionCount(legacyHost.AssetID));
+            Assert.Equal(1, renderer.GetActiveSubscriptionCount(secondHost.AssetID));
 
             renderer.UnregisterSubscriptions(archive);
 
@@ -867,12 +859,12 @@ public sealed class AssetRendererRegistriesAndTeardownTests
             Assert.Equal(1, createdDescriptor.RemovedCount);
             Assert.Equal([true], createdDescriptor.RemovedIsDisposingFlags);
             Assert.Equal(0, renderer.GetActiveSubscriptionCount(evilHost.AssetID));
-            Assert.Equal(0, renderer.GetActiveSubscriptionCount(legacyHost.AssetID));
+            Assert.Equal(0, renderer.GetActiveSubscriptionCount(secondHost.AssetID));
 
             // Property changes after UnregisterSubscriptions must no longer trigger recalculation.
             renderContext.CalculatedAdapters.Clear();
             evilHost.NotifyAssetChanged();
-            legacySimp.InvokePropertyChanged(false);
+            secondHost.NotifyAssetChanged();
             Assert.Empty(renderContext.CalculatedAdapters);
 
             // Adding new hosts to the unregistered archive must not attach subscriptions or adapters.
@@ -1184,7 +1176,7 @@ public sealed class AssetRendererRegistriesAndTeardownTests
             renderer.RegisterSubscriptions(archive);
             for (int i = 0; i < simpCount; i++)
             {
-                var (host, _) = CreateLegacySimpleHost($"{prefix}_SIMP_{i}", 0x68000001u);
+                var host = CreateEvilHopSimpleHost($"{prefix}_SIMP_{i}", 0x68000001u);
                 archive.AddNewAssetHost(host, 0);
             }
             for (int i = 0; i < fogCount; i++)

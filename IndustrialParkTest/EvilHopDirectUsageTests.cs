@@ -340,14 +340,12 @@ public class EvilHopDirectUsageTests
         Assert.Contains("HipHopFile", options.Imports);
         Assert.DoesNotContain("EvilHop.Assets", options.Imports);
 
-        // Verify a script naming Asset, Link, BaseAsset, EntityAsset, Motion, AHDRFlags, Section_AHDR,
+        // Verify a script naming Asset, Link, BaseAsset, AHDRFlags, Section_AHDR,
         // DynamicKind, AssetType, LayerType, Platform, and GameVersion compiles with zero errors (no CS0104).
         const string scriptCode = """
             Asset a = null;
             Link l = null;
             BaseAsset b = null;
-            EntityAsset e = null;
-            Motion m = null;
             AHDRFlags f = AHDRFlags.SOURCE_VIRTUAL;
             Section_AHDR h = null;
             DynamicKind dk = DynamicKind.Teleport;
@@ -355,7 +353,7 @@ public class EvilHopDirectUsageTests
             LayerType lt = LayerType.Default;
             Platform p = Platform.GameCube;
             GameVersion g = GameVersion.BFBB;
-            return (a, l, b, e, m, f, h, dk, at, lt, p, g);
+            return (a, l, b, f, h, dk, at, lt, p, g);
             """;
 
         var diagnostics = ScriptEditorForm.CreateScript(scriptCode).Compile(TestContext.Current.CancellationToken);

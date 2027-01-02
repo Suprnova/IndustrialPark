@@ -52,15 +52,6 @@ public class RenderAdapterGeometryBoundsTests
         public bool ContainsAssetInOpenArchives(uint assetID) => assets.ContainsKey(assetID);
     }
 
-    private sealed class DummyEntityAsset : EntityAsset
-    {
-        public DummyEntityAsset(string name, uint id, Vector3 position)
-            : base(name, AssetType.SimpleObject, BaseAssetType.Static, position)
-        {
-            assetID = id;
-        }
-    }
-
     private sealed class DummyRenderAdapter(uint id) : IAssetRenderAdapter
     {
         public uint AssetID => id;
@@ -280,61 +271,78 @@ public class RenderAdapterGeometryBoundsTests
     [Fact]
     public void LocalWorld_DirectSelfCycle_TerminatesSafelyAcrossEntityPlatSimpAndPickupAdapters()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             var context = new DictionaryArchiveContext();
 
-            var entity = new DummyEntityAsset("SELF_ENTITY", 0x1001, new Vector3(1f, 2f, 3f));
-            entity.Links = [CreateDrivenByLink(entity.assetID)];
-            context.Add(entity);
+            var entity = new EvilHop.Assets.SimpleObjectAsset
+            {
+                Id = new EvilHop.Common.AssetId(0x1001u),
+                Name = "SELF_ENTITY",
+                Position = new System.Numerics.Vector3(1f, 2f, 3f),
+                Scale = System.Numerics.Vector3.One
+            };
+            entity.Links.Add(new EvilHop.Assets.Link { DestinationEvent = (short)BFBBEvent.Drivenby, DestinationAssetId = entity.Id });
+            var entityHost = AssetHost.FromEvilHop(entity, GameVersion.BFBB, Platform.GameCube);
+            context.Add(entityHost);
 
-            var simp = new AssetSIMP("SELF_SIMP", new Vector3(4f, 5f, 6f), AssetTemplate.Null) { assetID = 0x1002 };
-            simp.Links = [CreateDrivenByLink(simp.assetID)];
-            context.Add(simp);
+            var plat = new EvilHop.Assets.PlatformAsset
+            {
+                Id = new EvilHop.Common.AssetId(0x1002u),
+                Name = "SELF_PLAT",
+                Position = new System.Numerics.Vector3(4f, 5f, 6f),
+                Scale = System.Numerics.Vector3.One
+            };
+            plat.Links.Add(new EvilHop.Assets.Link { DestinationEvent = (short)BFBBEvent.Drivenby, DestinationAssetId = plat.Id });
+            var platHost = AssetHost.FromEvilHop(plat, GameVersion.BFBB, Platform.GameCube);
+            context.Add(platHost);
 
-            var entityAdapter = EntityRenderAdapter.Create(entity, archiveContext: context);
-            var simpAdapter = EntityRenderAdapter.Create(simp, archiveContext: context);
+            var entityAdapter = EvilHopEntityRenderAdapter.Create(entityHost, entity, archiveContext: context);
+            var platAdapter = EvilHopEntityRenderAdapter.Create(platHost, plat, archiveContext: context);
 
             entityAdapter.CalculateTransformation(null);
-            simpAdapter.CalculateTransformation(null);
+            platAdapter.CalculateTransformation(null);
 
             Assert.True(float.IsFinite(entityAdapter.LocalWorld().M41));
-            Assert.True(float.IsFinite(simpAdapter.LocalWorld().M41));
+            Assert.True(float.IsFinite(platAdapter.LocalWorld().M41));
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void LocalWorld_MultiNodeCycleAcrossEntityAndSimps_TerminatesSafely()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             var context = new DictionaryArchiveContext();
 
-            var entity = new DummyEntityAsset("CYCLE_ENTITY", 0x2001, new Vector3(1f, 0f, 0f));
-            var simpA = new AssetSIMP("CYCLE_SIMP_A", new Vector3(2f, 0f, 0f), AssetTemplate.Null) { assetID = 0x2002 };
-            var simpB = new AssetSIMP("CYCLE_SIMP_B", new Vector3(3f, 0f, 0f), AssetTemplate.Null) { assetID = 0x2003 };
+            var entity = new EvilHop.Assets.SimpleObjectAsset { Id = new EvilHop.Common.AssetId(0x2001u), Name = "CYCLE_ENTITY", Position = new System.Numerics.Vector3(1f, 0f, 0f), Scale = System.Numerics.Vector3.One };
+            var simpA = new EvilHop.Assets.SimpleObjectAsset { Id = new EvilHop.Common.AssetId(0x2002u), Name = "CYCLE_SIMP_A", Position = new System.Numerics.Vector3(2f, 0f, 0f), Scale = System.Numerics.Vector3.One };
+            var simpB = new EvilHop.Assets.SimpleObjectAsset { Id = new EvilHop.Common.AssetId(0x2003u), Name = "CYCLE_SIMP_B", Position = new System.Numerics.Vector3(3f, 0f, 0f), Scale = System.Numerics.Vector3.One };
 
             // Cycle: entity -> simpA -> simpB -> entity
-            entity.Links = [CreateDrivenByLink(simpA.assetID)];
-            simpA.Links = [CreateDrivenByLink(simpB.assetID)];
-            simpB.Links = [CreateDrivenByLink(entity.assetID)];
+            entity.Links.Add(new EvilHop.Assets.Link { DestinationEvent = (short)BFBBEvent.Drivenby, DestinationAssetId = simpA.Id });
+            simpA.Links.Add(new EvilHop.Assets.Link { DestinationEvent = (short)BFBBEvent.Drivenby, DestinationAssetId = simpB.Id });
+            simpB.Links.Add(new EvilHop.Assets.Link { DestinationEvent = (short)BFBBEvent.Drivenby, DestinationAssetId = entity.Id });
 
-            context.Add(entity);
-            context.Add(simpA);
-            context.Add(simpB);
+            var entityHost = AssetHost.FromEvilHop(entity, GameVersion.BFBB, Platform.GameCube);
+            var simpAHost = AssetHost.FromEvilHop(simpA, GameVersion.BFBB, Platform.GameCube);
+            var simpBHost = AssetHost.FromEvilHop(simpB, GameVersion.BFBB, Platform.GameCube);
+            context.Add(entityHost);
+            context.Add(simpAHost);
+            context.Add(simpBHost);
 
             var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
-            var entityAdapter = EntityRenderAdapter.Create(entity, assetRenderer, context);
-            var simpAAdapter = EntityRenderAdapter.Create(simpA, assetRenderer, context);
-            var simpBAdapter = EntityRenderAdapter.Create(simpB, assetRenderer, context);
+            var entityAdapter = EvilHopEntityRenderAdapter.Create(entityHost, entity, assetRenderer, context);
+            var simpAAdapter = EvilHopEntityRenderAdapter.Create(simpAHost, simpA, assetRenderer, context);
+            var simpBAdapter = EvilHopEntityRenderAdapter.Create(simpBHost, simpB, assetRenderer, context);
 
             entityAdapter.CalculateTransformation(null);
             simpAAdapter.CalculateTransformation(null);
@@ -350,7 +358,7 @@ public class RenderAdapterGeometryBoundsTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 

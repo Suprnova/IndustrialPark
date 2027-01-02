@@ -2,7 +2,6 @@ using IndustrialPark.Assets;
 using SharpDX;
 using System;
 using System.Collections.Generic;
-using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
 
 namespace IndustrialPark.Archives;
 
@@ -33,31 +32,7 @@ public sealed class LegacyAssetScaleAdapter
         if (a == null)
             return false;
 
-        if (a is IVolumeAsset volume)
-        {
-            volume.ApplyScale(factor, singleFactor);
-        }
-        else if (a is LegacyEntityAsset placeable)
-        {
-            placeable.PositionX *= factor.X;
-            placeable.PositionY *= factor.Y;
-            placeable.PositionZ *= factor.Z;
-
-            if (factor.X != factor.Y || factor.X != factor.Z || factor.Y != factor.Z)
-            {
-                if (bakeEntityUnproportionalScales)
-                    placeable.Model = resolveBakedModelId != null
-                        ? resolveBakedModelId(placeable.assetID, placeable.Model)
-                        : ArchiveModelBakeService.ApplyBakeScale(placeable.assetName, placeable.Model, factor, host);
-            }
-            else
-            {
-                placeable.ScaleX *= factor.X;
-                placeable.ScaleY *= factor.Y;
-                placeable.ScaleZ *= factor.Z;
-            }
-        }
-        else if (a is DynaEnemy enemysb)
+        if (a is DynaEnemy enemysb)
         {
             enemysb.PositionX *= factor.X;
             enemysb.PositionY *= factor.Y;

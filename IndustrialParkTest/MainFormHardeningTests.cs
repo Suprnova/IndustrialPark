@@ -355,11 +355,11 @@ public class MainFormHardeningTests
             var nonEditorPage = new TabPage("NonEditor");
             nonEditorPage.Controls.Add(new Panel());
 
-            var disposedEditor = new TestDockedInternalEditor(new AssetSIMP("disposed_dock_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)) { TopLevel = false };
+            var disposedEditor = new TestDockedInternalEditor(new DynaEnemyIN2Rat("disposed_dock_test", SharpDX.Vector3.Zero)) { TopLevel = false };
             var disposedPage = new TabPage("DisposedEditor");
             disposedPage.Controls.Add(disposedEditor);
 
-            var liveEditor = new TestDockedInternalEditor(new AssetSIMP("live_dock_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)) { TopLevel = false };
+            var liveEditor = new TestDockedInternalEditor(new DynaEnemyIN2Rat("live_dock_test", SharpDX.Vector3.Zero)) { TopLevel = false };
             var livePage = new TabPage("LiveEditor");
             livePage.Controls.Add(liveEditor);
 
@@ -414,7 +414,7 @@ public class MainFormHardeningTests
             using var tabControl = new TabControl { Dock = DockStyle.Fill };
             hostForm.Controls.Add(tabControl);
 
-            var failingEditor = new TestDockedInternalEditor(new AssetSIMP("failing_show_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object))
+            var failingEditor = new TestDockedInternalEditor(new DynaEnemyIN2Rat("failing_show_test", SharpDX.Vector3.Zero))
             {
                 TopLevel = false,
                 FormBorderStyle = FormBorderStyle.None,
@@ -514,11 +514,11 @@ public class MainFormHardeningTests
             var nonEditorPage = new TabPage("NonEditor");
             nonEditorPage.Controls.Add(new Panel());
 
-            var disposedEditor = new TestDockedInternalEditor(new AssetSIMP("disposed_click_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)) { TopLevel = false };
+            var disposedEditor = new TestDockedInternalEditor(new DynaEnemyIN2Rat("disposed_click_test", SharpDX.Vector3.Zero)) { TopLevel = false };
             var disposedPage = new TabPage("DisposedEditor");
             disposedPage.Controls.Add(disposedEditor);
 
-            var liveEditor = new TestDockedInternalEditor(new AssetSIMP("live_click_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object))
+            var liveEditor = new TestDockedInternalEditor(new DynaEnemyIN2Rat("live_click_test", SharpDX.Vector3.Zero))
             {
                 TopLevel = false,
                 CancelClose = true,
@@ -1006,7 +1006,7 @@ public class MainFormHardeningTests
         RunOnSta(() =>
         {
             var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
-            using var editor = new TestDockedInternalEditor(new AssetSIMP("close_tab_guard_test", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)) { TopLevel = false };
+            using var editor = new TestDockedInternalEditor(new DynaEnemyIN2Rat("close_tab_guard_test", SharpDX.Vector3.Zero)) { TopLevel = false };
 
             // Null tabControlRight and null editor must no-op cleanly.
             mainForm.CloseTab(null);

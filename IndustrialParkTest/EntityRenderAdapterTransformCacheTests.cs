@@ -172,115 +172,12 @@ public class EntityRenderAdapterTransformCacheTests
         };
 
     [Fact]
-    public void EntityRenderAdapter_IsTransformCacheValid_BreaksCyclicDriverGraph_WithoutStackOverflow()
-    {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
-        try
-        {
-            EntityRenderAdapter.MovementPreview = true;
-            var renderer = CreateHeadlessRenderer();
-            var context = new DictionaryArchiveContext();
-
-            // 1. Real self-cycle and mutual cycle between legacy EntityRenderAdapters
-            const uint idSelf = 0x94000001u;
-            var selfSimp = new AssetSIMP("LEGACY_SELF_CYCLE", Vector3.Zero, AssetTemplate.Simple_Object)
-            {
-                assetID = idSelf,
-                Links = [CreateLegacyDrivenByLink(idSelf)]
-            };
-            context.Add(selfSimp);
-            var selfAdapter = EntityRenderAdapter.Create(selfSimp, renderer.Assets, context);
-            renderer.Assets.AddRenderAdapter(selfAdapter);
-            selfAdapter.CalculateTransformation(renderer);
-            Assert.False(selfAdapter.IsTransformCacheValid(renderer));
-
-            const uint idA = 0x94000002u;
-            const uint idB = 0x94000003u;
-            var simpA = new AssetSIMP("LEGACY_CYCLE_A", new Vector3(1f, 0f, 0f), AssetTemplate.Simple_Object)
-            {
-                assetID = idA,
-                Links = [CreateLegacyDrivenByLink(idB)]
-            };
-            var simpB = new AssetSIMP("LEGACY_CYCLE_B", new Vector3(2f, 0f, 0f), AssetTemplate.Simple_Object)
-            {
-                assetID = idB,
-                Links = [CreateLegacyDrivenByLink(idA)]
-            };
-            context.Add(simpA);
-            context.Add(simpB);
-
-            var adapterA = EntityRenderAdapter.Create(simpA, renderer.Assets, context);
-            var adapterB = EntityRenderAdapter.Create(simpB, renderer.Assets, context);
-            renderer.Assets.AddRenderAdapter(adapterA);
-            renderer.Assets.AddRenderAdapter(adapterB);
-            adapterA.CalculateTransformation(renderer);
-            adapterB.CalculateTransformation(renderer);
-
-            _ = adapterA.LocalWorld(renderer);
-            Assert.False(adapterA.IsTransformCacheValid(renderer));
-            Assert.False(adapterB.IsTransformCacheValid(renderer));
-
-            // 2. Populated cache cycle: A caches driven LocalWorld from B, then B's IsTransformCacheValid cycles back into A
-            const uint idCachedA = 0x94000004u;
-            const uint idStubB = 0x94000005u;
-            var stubEntityB = new AssetSIMP("LEGACY_STUB_B", Vector3.Zero, AssetTemplate.Simple_Object)
-            {
-                assetID = idStubB
-            };
-            var cachedSimpA = new AssetSIMP("LEGACY_CACHED_A", new Vector3(5f, 0f, 0f), AssetTemplate.Simple_Object)
-            {
-                assetID = idCachedA,
-                Links = [CreateLegacyDrivenByLink(idStubB)]
-            };
-            context.Add(stubEntityB);
-            context.Add(cachedSimpA);
-
-            EntityRenderAdapter cachedAdapterA = null;
-            int stubValidationCalls = 0;
-            var cyclicStubB = new CyclicValidatingDriverStub(
-                idStubB,
-                Matrix.Translation(10f, 0f, 0f),
-                (r, visited) =>
-                {
-                    stubValidationCalls++;
-                    Assert.NotNull(visited);
-                    visited.Add(idStubB);
-                    try
-                    {
-                        return ((IDriverEntityRenderAdapter)cachedAdapterA).IsTransformCacheValid(r, visited);
-                    }
-                    finally
-                    {
-                        visited.Remove(idStubB);
-                    }
-                });
-
-            cachedAdapterA = EntityRenderAdapter.Create(cachedSimpA, renderer.Assets, context);
-            renderer.Assets.AddRenderAdapter(cyclicStubB);
-            renderer.Assets.AddRenderAdapter(cachedAdapterA);
-            cachedAdapterA.CalculateTransformation(renderer);
-
-            // Populate cachedAdapterA's localWorldCache
-            Matrix driven = cachedAdapterA.LocalWorld(renderer);
-            Assert.Equal(new Vector3(15f, 0f, 0f), driven.TranslationVector);
-
-            // Now IsTransformCacheValid recurses A -> B -> A and must terminate safely with false
-            Assert.False(cachedAdapterA.IsTransformCacheValid(renderer));
-            Assert.Equal(1, stubValidationCalls);
-        }
-        finally
-        {
-            EntityRenderAdapter.MovementPreview = previousPreview;
-        }
-    }
-
-    [Fact]
     public void EvilHopEntityRenderAdapter_IsTransformCacheValid_BreaksCyclicDriverGraph_WithoutStackOverflow()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             var renderer = CreateHeadlessRenderer();
             var context = new DictionaryArchiveContext();
 
@@ -390,7 +287,7 @@ public class EntityRenderAdapterTransformCacheTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
@@ -417,10 +314,10 @@ public class EntityRenderAdapterTransformCacheTests
     [InlineData(true)]
     public void EvilHopPlatEntityRenderAdapter_SkyboxDriver_UpdatesDrivenEntityLocalWorldWhenCameraMoves(bool skyBoxUseY)
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             var renderer = CreateHeadlessRenderer(cameraPosition: new Vector3(10f, 20f, 30f));
             var context = new DictionaryArchiveContext();
 
@@ -470,17 +367,17 @@ public class EntityRenderAdapterTransformCacheTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void EvilHopPickupEntityRenderAdapter_ResetMovementPreview_ClearsPickupCache_AndModelChangeInvalidatesIsTransformCacheValid()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             var sceneState = new SceneStateService();
             var renderer = CreateHeadlessRenderer(sceneState: sceneState);
             var context = new DictionaryArchiveContext();
@@ -545,14 +442,14 @@ public class EntityRenderAdapterTransformCacheTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void EvilHopVillainEntityRenderAdapter_LocalWorld_WhenMovementPreviewIsFalse_PreservesCachedMovePointState()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -587,7 +484,7 @@ public class EntityRenderAdapterTransformCacheTests
             int generationBefore = adapter.TransformGeneration;
 
             // Calling LocalWorld when MovementPreview is false must not clear cached MovePoint state or bump generation
-            EntityRenderAdapter.MovementPreview = false;
+            EntityRenderAdapterHelpers.MovementPreview = false;
             for (int i = 0; i < 3; i++)
             {
                 Matrix nonPreviewWorld = adapter.LocalWorld(renderer);
@@ -598,7 +495,7 @@ public class EntityRenderAdapterTransformCacheTests
             }
 
             // Clearing MovePoint while MovementPreview is true should clear cached MovePoint state
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             vil.MovePointId = new AssetId(0u);
             Matrix previewClearedWorld = adapter.LocalWorld(renderer);
             Assert.Equal(adapter.World, previewClearedWorld);
@@ -607,7 +504,7 @@ public class EntityRenderAdapterTransformCacheTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 }

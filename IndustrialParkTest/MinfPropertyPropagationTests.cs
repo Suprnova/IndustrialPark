@@ -105,14 +105,6 @@ public sealed class MinfPropertyPropagationTests
         return minf;
     }
 
-    private static AssetSIMP CreateLegacySimpleObject(string name, uint modelId, GameVersion game = GameVersion.BFBB)
-    {
-        var simp = new AssetSIMP(name, Vector3.Zero, AssetTemplate.Simple_Object);
-        simp.SetGame(game);
-        simp.Model = modelId;
-        return simp;
-    }
-
     private static SimpleObjectAsset CreateEvilHopSimpleObject(string name, uint modelId)
     {
         var simp = new SimpleObjectAsset
@@ -138,19 +130,13 @@ public sealed class MinfPropertyPropagationTests
             CreateEvilHopSimpleObject("EVIL_DEP_SIMP", minfHost.AssetID),
             GameVersion.BFBB,
             Platform.GameCube);
-        var legacyEntityHost = AssetHost.FromLegacy(
-            CreateLegacySimpleObject("LEG_DEP_SIMP", minfHost.AssetID),
-            Platform.GameCube);
 
         archive.AddNewAssetHost(minfHost, 0);
         archive.AddNewAssetHost(evilEntityHost, 0);
-        archive.AddNewAssetHost(legacyEntityHost, 0);
 
         Assert.Equal(1, renderer.GetActiveSubscriptionCount(minfHost.AssetID));
         Assert.True(renderer.TryGetRenderAdapter(evilEntityHost.AssetID, out var evilAdapter));
         Assert.True(renderer.TryGetPickAdapter(evilEntityHost.AssetID, out var evilPick));
-        Assert.True(renderer.TryGetRenderAdapter(legacyEntityHost.AssetID, out var legacyAdapter));
-        Assert.True(renderer.TryGetPickAdapter(legacyEntityHost.AssetID, out var legacyPick));
 
         Assert.Equal(1f, evilAdapter.World.M11, 4);
         Assert.Equal(0.25f, evilPick.GetBoundingBox().Maximum.X, 4);
@@ -161,23 +147,15 @@ public sealed class MinfPropertyPropagationTests
         minfHost.NotifyAssetChanged();
 
         Assert.Contains(evilAdapter, context.RecalculatedAdapters);
-        Assert.Contains(legacyAdapter, context.RecalculatedAdapters);
 
         Assert.Equal(2f, evilAdapter.World.M11, 4);
         Assert.Equal(5f, evilAdapter.World.M22, 4);
         Assert.Equal(3f, evilAdapter.World.M33, 4);
-        Assert.Equal(2f, legacyAdapter.World.M11, 4);
-        Assert.Equal(5f, legacyAdapter.World.M22, 4);
-        Assert.Equal(3f, legacyAdapter.World.M33, 4);
 
         BoundingBox updatedEvilBox = evilPick.GetBoundingBox();
-        BoundingBox updatedLegacyBox = legacyPick.GetBoundingBox();
         Assert.Equal(0.50f, updatedEvilBox.Maximum.X, 4);
         Assert.Equal(1.25f, updatedEvilBox.Maximum.Y, 4);
         Assert.Equal(0.75f, updatedEvilBox.Maximum.Z, 4);
-        Assert.Equal(0.50f, updatedLegacyBox.Maximum.X, 4);
-        Assert.Equal(1.25f, updatedLegacyBox.Maximum.Y, 4);
-        Assert.Equal(0.75f, updatedLegacyBox.Maximum.Z, 4);
     }
 
     [Theory]

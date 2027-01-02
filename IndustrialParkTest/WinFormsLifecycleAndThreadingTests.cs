@@ -103,7 +103,7 @@ public class WinFormsLifecycleAndThreadingTests
             var selectionManager = (AssetSelectionManager)selectionManagerField.GetValue(editor);
             Assert.NotNull(selectionManager);
 
-            var asset = new AssetSIMP("trig_unsub_test", Vector3.Zero, AssetTemplate.Simple_Object);
+            var asset = new DynaEnemyIN2Rat("trig_unsub_test", Vector3.Zero);
             selectionManager.SetSelected([AssetHost.FromLegacy(asset, Platform.GameCube, asset.alignment)]);
 
             Assert.Equal(0, calls);
@@ -127,8 +127,8 @@ public class WinFormsLifecycleAndThreadingTests
                 var multiEditors = (List<InternalMultiAssetEditor>)multiEditorsField.GetValue(manager);
                 Assert.NotNull(multiEditors);
 
-                var asset1 = new AssetSIMP("trig_multi_1", Vector3.Zero, AssetTemplate.Simple_Object);
-                var asset2 = new AssetSIMP("trig_multi_2", new Vector3(1f, 0f, 0f), AssetTemplate.Simple_Object);
+                var asset1 = new DynaEnemyIN2Rat("trig_multi_1", Vector3.Zero);
+                var asset2 = new DynaEnemyIN2Rat("trig_multi_2", new Vector3(1f, 0f, 0f));
 
                 manager.OpenMultiAssetEditor([asset1, asset2], null);
                 Assert.Single(multiEditors);

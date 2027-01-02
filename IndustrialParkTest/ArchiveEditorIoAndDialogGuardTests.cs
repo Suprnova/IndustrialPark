@@ -939,7 +939,7 @@ public class ArchiveEditorIoAndDialogGuardTests
     [Fact]
     public void TryBuildSelectionWithoutAsset_ReturnsFalseWithoutThrowing_WhenArchiveOrAssetIdIsNull()
     {
-        var host = AssetHost.FromLegacy(new AssetSIMP("trig_1", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube);
+        var host = AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_1", Vector3.Zero), Platform.GameCube);
 
         bool nullArchiveResult = ArchiveEditor.TryBuildSelectionWithoutAsset(
             archive: null,
@@ -975,10 +975,10 @@ public class ArchiveEditorIoAndDialogGuardTests
         try
         {
             AssetHost host1 = archive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_keep", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_keep", Vector3.Zero), Platform.GameCube),
                 0);
             AssetHost host2 = archive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_remove", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_remove", Vector3.Zero), Platform.GameCube),
                 0);
 
             bool removed = ArchiveEditor.TryBuildSelectionWithoutAsset(
@@ -1019,7 +1019,7 @@ public class ArchiveEditorIoAndDialogGuardTests
     [Fact]
     public void ArchiveEditorManager_TryWriteClipboardPayload_SerializesAndWritesNonEmptyPayload()
     {
-        var host = AssetHost.FromLegacy(new AssetSIMP("trig_copy", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube);
+        var host = AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_copy", Vector3.Zero), Platform.GameCube);
         var fakeArchive = new object();
         List<AssetClipboard> clipboard = ArchiveEditorManager.BuildClipboardForHosts(
             [host],
@@ -1042,7 +1042,7 @@ public class ArchiveEditorIoAndDialogGuardTests
     [Fact]
     public void ArchiveEditorManager_TryWriteClipboardPayload_HandlesLockedClipboardExternalException()
     {
-        var host = AssetHost.FromLegacy(new AssetSIMP("trig_locked", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube);
+        var host = AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_locked", Vector3.Zero), Platform.GameCube);
         var fakeArchive = new object();
         List<AssetClipboard> clipboard = ArchiveEditorManager.BuildClipboardForHosts(
             [host],
@@ -1495,10 +1495,10 @@ public class ArchiveEditorIoAndDialogGuardTests
     {
         using var archive = CreateManualLayerArchive(2);
         archive.AddNewAssetHost(
-            AssetHost.FromLegacy(new AssetSIMP("trig_remove_1", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+            AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_remove_1", Vector3.Zero), Platform.GameCube),
             1);
         archive.AddNewAssetHost(
-            AssetHost.FromLegacy(new AssetSIMP("trig_remove_2", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+            AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_remove_2", Vector3.Zero), Platform.GameCube),
             1);
 
         int observedLayerIndex = -1;
@@ -1604,7 +1604,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using (var replacementArchive = CreateManualLayerArchive(2))
         {
             originalArchive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_swap", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_swap", Vector3.Zero), Platform.GameCube),
                 0);
             Archive currentArchive = originalArchive;
             int transactionStarts = 0;
@@ -1641,7 +1641,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using (var archive = CreateManualLayerArchive(2))
         {
             archive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_drift", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_drift", Vector3.Zero), Platform.GameCube),
                 0);
             int selectedLayerIndex = 0;
             int transactionStarts = 0;
@@ -1677,7 +1677,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using (var archive = CreateManualLayerArchive(2))
         {
             archive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_closing", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_closing", Vector3.Zero), Platform.GameCube),
                 0);
             bool isClosing = false;
             int transactionStarts = 0;
@@ -1711,7 +1711,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using (var archive = CreateManualLayerArchive(2))
         {
             archive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_busy", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_busy", Vector3.Zero), Platform.GameCube),
                 0);
             bool isBusy = false;
             int transactionStarts = 0;
@@ -1745,7 +1745,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using (var archive = CreateManualLayerArchive(2))
         {
             archive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_auto", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_auto", Vector3.Zero), Platform.GameCube),
                 0);
             int transactionStarts = 0;
 
@@ -1778,7 +1778,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using (var archive = CreateManualLayerArchive(2))
         {
             archive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_removed", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_removed", Vector3.Zero), Platform.GameCube),
                 1);
             int transactionStarts = 0;
 
@@ -1812,7 +1812,7 @@ public class ArchiveEditorIoAndDialogGuardTests
         using (var autoArchive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.UtcNow, string.Empty, autoLayers: true, addDefaultAssets: false, host: HeadlessArchiveHost.Instance))
         {
             manualArchive.AddNewAssetHost(
-                AssetHost.FromLegacy(new AssetSIMP("trig_pre", Vector3.Zero, AssetTemplate.Simple_Object), Platform.GameCube),
+                AssetHost.FromLegacy(new DynaEnemyIN2Rat("trig_pre", Vector3.Zero), Platform.GameCube),
                 0);
             bool dialogShown = false;
 

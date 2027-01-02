@@ -544,13 +544,6 @@ public class RenderLoopOptimizationTests
         assetRenderer.AddModelAdapter(pickupModel);
         sceneState.SetPickEntry(pickupHash, pickupModelId);
 
-        // Legacy EntityRenderAdapter
-        var simp = (AssetSIMP)RuntimeHelpers.GetUninitializedObject(typeof(AssetSIMP));
-        simp.assetID = 0x6001u;
-        simp.assetName = "LEGACY_SIMP";
-        simp.Model = entityModelId;
-        var legacyEntityAdapter = new EntityRenderAdapter(simp, assetRenderer);
-
         // EvilHopEntityRenderAdapter
         var evilSimp = new EvilHop.Assets.SimpleObjectAsset { Id = new EvilHop.Common.AssetId(0x6002u), Name = "EVIL_SIMP" };
         evilSimp.Physical.ModelId = new EvilHop.Common.AssetId(evilEntityModelId);
@@ -577,7 +570,6 @@ public class RenderLoopOptimizationTests
 
         IAssetRenderAdapter[] adapters =
         [
-            legacyEntityAdapter,
             evilEntityAdapter,
             dynaEnemyAdapter,
             evilEnemyAdapter,
@@ -607,38 +599,38 @@ public class RenderLoopOptimizationTests
         }
 
         Assert.Equal(lookupsAfterWarmup, assetRenderer.ModelAdapterLookupCount);
-        Assert.Equal(6, entityModel.DrawCount);
         Assert.Equal(6, evilEntityModel.DrawCount);
         Assert.Equal(6, dynaEnemyModel.DrawCount);
         Assert.Equal(6, evilEnemyModel.DrawCount);
         Assert.Equal(6, pickupModel.DrawCount);
 
-        // Replacing entityModel bumps ModelAdaptersVersion; next call refreshes to entityModelV2.
-        assetRenderer.AddModelAdapter(entityModelV2);
-        Assert.True(legacyEntityAdapter.SpecialBlendMode(renderer));
-        legacyEntityAdapter.Draw(renderer);
-        Assert.Equal(1, entityModelV2.DrawCount);
+        // Replacing evilEntityModel bumps ModelAdaptersVersion; next call refreshes to evilEntityModelV2.
+        var evilEntityModelV2 = new TrackingModelAdapter(evilEntityModelId, specialBlend: true);
+        assetRenderer.AddModelAdapter(evilEntityModelV2);
+        Assert.True(evilEntityAdapter.SpecialBlendMode(renderer));
+        evilEntityAdapter.Draw(renderer);
+        Assert.Equal(1, evilEntityModelV2.DrawCount);
         int afterReplace = assetRenderer.ModelAdapterLookupCount;
         Assert.Equal(lookupsAfterWarmup + 1, afterReplace);
 
         // Steady-state again after refresh.
-        Assert.True(legacyEntityAdapter.SpecialBlendMode(renderer));
-        legacyEntityAdapter.Draw(renderer);
+        Assert.True(evilEntityAdapter.SpecialBlendMode(renderer));
+        evilEntityAdapter.Draw(renderer);
         Assert.Equal(afterReplace, assetRenderer.ModelAdapterLookupCount);
 
         // Removing model bumps ModelAdaptersVersion and falls back to null (SpecialBlendMode == true).
-        assetRenderer.RemoveModelAdapter(entityModelV2);
-        Assert.True(legacyEntityAdapter.SpecialBlendMode(renderer));
+        assetRenderer.RemoveModelAdapter(evilEntityModelV2);
+        Assert.True(evilEntityAdapter.SpecialBlendMode(renderer));
         int afterRemove = assetRenderer.ModelAdapterLookupCount;
         Assert.Equal(afterReplace + 1, afterRemove);
 
         // Negative null lookup stays cached across subsequent calls.
-        Assert.True(legacyEntityAdapter.SpecialBlendMode(renderer));
+        Assert.True(evilEntityAdapter.SpecialBlendMode(renderer));
         Assert.Equal(afterRemove, assetRenderer.ModelAdapterLookupCount);
 
         // Zero model ID never increments lookup count and preserves SpecialBlendMode == true fallback.
-        simp.Model = 0;
-        Assert.True(legacyEntityAdapter.SpecialBlendMode(renderer));
+        evilSimp.Physical.ModelId = default;
+        Assert.True(evilEntityAdapter.SpecialBlendMode(renderer));
         Assert.Equal(afterRemove, assetRenderer.ModelAdapterLookupCount);
     }
 
@@ -700,7 +692,7 @@ public class RenderLoopOptimizationTests
     [Fact]
     public void PickupRenderAdapters_QueryPickupTableOncePerVersionAcrossRenderLoopCalls()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
@@ -726,7 +718,7 @@ public class RenderLoopOptimizationTests
             var evilHost = AssetHost.FromEvilHop(evilPkup, GameVersion.BFBB, Platform.GameCube);
             var evilAdapter = new EvilHopPickupEntityRenderAdapter(evilHost, evilPkup, assetRenderer, pickupTableLookup: lookup);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             int modelLookupsBefore = assetRenderer.ModelAdapterLookupCount;
 
@@ -756,7 +748,7 @@ public class RenderLoopOptimizationTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 }

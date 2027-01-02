@@ -210,7 +210,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
             host.IsSelected,
             host.IsInvisible,
             IsAssetHidden(renderer, host),
-            EntityRenderAdapter.MovementPreview,
+            EntityRenderAdapterHelpers.MovementPreview,
             ResolveRingModelAssetId(renderer),
             ref boundingBox);
 
@@ -279,7 +279,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
 
     internal Matrix LocalWorld(SharpRenderer renderer)
     {
-        if (EntityRenderAdapter.MovementPreview && driverTracker.HasDriver)
+        if (EntityRenderAdapterHelpers.MovementPreview && driverTracker.HasDriver)
         {
             var activeAssetRenderer = driverTracker.ResolveActiveAssetRenderer(renderer);
             int renderAdaptersVersion = activeAssetRenderer?.RenderAdaptersVersion ?? 0;
@@ -346,7 +346,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
 
     private BoundingBox GetPickingBoundingBox(in Matrix pickWorld)
     {
-        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+        if (!EntityRenderAdapterHelpers.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
             return boundingBox;
 
         return BoundingBoxMath.TransformBoundingBox(in localBoundingBox, in pickWorld);
@@ -354,7 +354,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
 
     public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer)
     {
-        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+        if (!EntityRenderAdapterHelpers.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
             return boundingBox;
 
         Matrix pickWorld = LocalWorld(renderer);
@@ -366,7 +366,7 @@ public sealed class EvilHopRingDynaRenderAdapter : AssetRenderAdapterBase, IAsse
         if (!ShouldDraw(renderer))
             return null;
 
-        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        Matrix pickWorld = EntityRenderAdapterHelpers.MovementPreview ? LocalWorld(renderer) : world;
         BoundingBox pickBox = GetPickingBoundingBox(in pickWorld);
         return EntityRenderAdapterHelpers.RaycastModelOrCube(
             renderer,

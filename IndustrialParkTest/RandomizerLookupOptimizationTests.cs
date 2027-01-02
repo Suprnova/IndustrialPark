@@ -65,7 +65,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             AssetType.Dynamic);
         var taxi = CreateDynaTaxi("TAXI_01", taxiCam.assetID);
         var filler = Enumerable.Range(0, 10)
-            .Select(i => (Asset)new AssetSIMP($"FILLER_SIMP_{i:D2}", new SharpVector3(i, i * 2f, i * 3f), AssetTemplate.Simple_Object))
+            .Select(i => CreateSimpleObject($"FILLER_SIMP_{i:D2}", new SharpVector3(i, i * 2f, i * 3f), GameVersion.BFBB))
             .ToList();
 
         var allAssets = new List<Asset> { startCam, busCam, taxiCam, busStop, taxi };
@@ -151,29 +151,22 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         var fbPlat = CreatePlatform("FB_EXCLUDED", new SharpVector3(600f, 0f, 0f), GameVersion.TSSM, modelId: fbModelHash);
 
         // Single Drivenby link (EvilHop-backed).
-        var singleDriven = new AssetSIMP("SINGLE_DRIVEN", new SharpVector3(12f, 5f, 1f), AssetTemplate.Simple_Object)
-        {
-            Links = [CreateDrivenByLink(plat0.assetID)]
-        };
+        var singleDriven = CreateSimpleObject("SINGLE_DRIVEN", new SharpVector3(12f, 5f, 1f), GameVersion.TSSM, drivenByIds: [plat0.assetID]);
 
         // Duplicate Drivenby links to the SAME platform (EvilHop-backed): delta must apply only ONCE.
-        var dupDrivenEvil = new AssetSIMP("DUP_DRIVEN_EVIL", new SharpVector3(14f, 7f, 2f), AssetTemplate.Simple_Object)
-        {
-            Links = [CreateDrivenByLink(plat0.assetID), CreateDrivenByLink(plat0.assetID)]
-        };
+        var dupDrivenEvil = CreateSimpleObject("DUP_DRIVEN_EVIL", new SharpVector3(14f, 7f, 2f), GameVersion.TSSM, drivenByIds: [plat0.assetID, plat0.assetID]);
 
-        // Duplicate Drivenby links to the SAME platform (Legacy-backed TRCK AssetSIMP in TSSM): delta must apply only ONCE.
-        var dupDrivenLegacy = new AssetSIMP("DUP_DRIVEN_LEGACY", new SharpVector3(54f, 17f, 3f), AssetTemplate.Simple_Object)
-        {
-            assetType = EvilHopExtensions.AssetTypeTrack,
-            Links = [CreateDrivenByLink(plat1.assetID), CreateDrivenByLink(plat1.assetID)]
-        };
+        // TSSM TRCK asset (unsupported by EvilHop): loads as AssetGeneric and is preserved byte-for-byte untouched.
+        var dupDrivenLegacy = (AssetGeneric)CreateSimpleObject(
+            "DUP_DRIVEN_LEGACY",
+            new SharpVector3(54f, 17f, 3f),
+            GameVersion.TSSM,
+            assetType: EvilHopExtensions.AssetTypeTrack,
+            drivenByIds: [plat1.assetID, plat1.assetID]);
+        byte[] dupDrivenLegacyOriginalBytes = dupDrivenLegacy.Data.ToArray();
 
         // Entity driven by TWO DIFFERENT platforms (EvilHop-backed): must accumulate delta0 + delta1.
-        var multiDriverEntity = new AssetSIMP("MULTI_DRIVER_ENTITY", new SharpVector3(25f, 15f, 4f), AssetTemplate.Simple_Object)
-        {
-            Links = [CreateDrivenByLink(plat0.assetID), CreateDrivenByLink(plat1.assetID)]
-        };
+        var multiDriverEntity = CreateSimpleObject("MULTI_DRIVER_ENTITY", new SharpVector3(25f, 15f, 4f), GameVersion.TSSM, drivenByIds: [plat0.assetID, plat1.assetID]);
 
         var unrelatedLegacy = new AssetGeneric("UNRELATED_LEGACY", AssetType.RawImage, [1, 2, 3, 4]);
 
@@ -229,9 +222,9 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         var posDupEvil = Assert.IsAssignableFrom<SimpleObjectAsset>(archive.GetAssetHost(dupDrivenEvil.assetID).EvilHopAsset).Position;
         AssertVectorEqual(new Vector3(14f, 7f, 2f) + delta0, posDupEvil);
 
-        // Duplicate-link Legacy entity moved by delta1 ONCE (not 2 * delta1).
-        Assert.True(archive.GetHost(dupDrivenLegacy.assetID).TryGetLegacyAsset(out IndustrialPark.Assets.EntityAsset legacyDup));
-        AssertVectorEqual(new Vector3(54f, 17f, 3f) + delta1, new Vector3(legacyDup.PositionX, legacyDup.PositionY, legacyDup.PositionZ));
+        // TSSM TRCK loads as AssetGeneric and is preserved byte-for-byte untouched.
+        Assert.True(archive.GetHost(dupDrivenLegacy.assetID).TryGetLegacyAsset(out AssetGeneric legacyDup));
+        Assert.Equal(dupDrivenLegacyOriginalBytes, legacyDup.Data);
 
         // Multi-driver entity accumulated delta0 + delta1.
         var posMulti = Assert.IsAssignableFrom<SimpleObjectAsset>(archive.GetAssetHost(multiDriverEntity.assetID).EvilHopAsset).Position;
@@ -261,23 +254,16 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         var fbPlat = CreatePlatform("FB_EXCLUDED", new SharpVector3(600f, 0f, 0f), GameVersion.TSSM, modelId: fbModelHash);
         var drivenPlat = CreatePlatform("DRIVEN_PLAT", new SharpVector3(700f, 0f, 0f), GameVersion.TSSM, "block_model", drivenById: plat0.assetID);
 
-        var singleDriven = new AssetSIMP("SINGLE_DRIVEN", new SharpVector3(12f, 5f, 1f), AssetTemplate.Simple_Object)
-        {
-            Links = [CreateDrivenByLink(plat0.assetID)]
-        };
-        var dupDrivenEvil = new AssetSIMP("DUP_DRIVEN_EVIL", new SharpVector3(14f, 7f, 2f), AssetTemplate.Simple_Object)
-        {
-            Links = [CreateDrivenByLink(plat0.assetID), CreateDrivenByLink(plat0.assetID)]
-        };
-        var dupDrivenLegacy = new AssetSIMP("DUP_DRIVEN_LEGACY", new SharpVector3(54f, 17f, 3f), AssetTemplate.Simple_Object)
-        {
-            assetType = EvilHopExtensions.AssetTypeTrack,
-            Links = [CreateDrivenByLink(plat1.assetID), CreateDrivenByLink(plat1.assetID)]
-        };
-        var multiDriverEntity = new AssetSIMP("MULTI_DRIVER_ENTITY", new SharpVector3(25f, 15f, 4f), AssetTemplate.Simple_Object)
-        {
-            Links = [CreateDrivenByLink(plat0.assetID), CreateDrivenByLink(plat1.assetID)]
-        };
+        var singleDriven = CreateSimpleObject("SINGLE_DRIVEN", new SharpVector3(12f, 5f, 1f), GameVersion.TSSM, drivenByIds: [plat0.assetID]);
+        var dupDrivenEvil = CreateSimpleObject("DUP_DRIVEN_EVIL", new SharpVector3(14f, 7f, 2f), GameVersion.TSSM, drivenByIds: [plat0.assetID, plat0.assetID]);
+        var dupDrivenLegacy = (AssetGeneric)CreateSimpleObject(
+            "DUP_DRIVEN_LEGACY",
+            new SharpVector3(54f, 17f, 3f),
+            GameVersion.TSSM,
+            assetType: EvilHopExtensions.AssetTypeTrack,
+            drivenByIds: [plat1.assetID, plat1.assetID]);
+        byte[] dupDrivenLegacyOriginalBytes = dupDrivenLegacy.Data.ToArray();
+        var multiDriverEntity = CreateSimpleObject("MULTI_DRIVER_ENTITY", new SharpVector3(25f, 15f, 4f), GameVersion.TSSM, drivenByIds: [plat0.assetID, plat1.assetID]);
 
         WriteSyntheticHip(
             sourcePath,
@@ -387,24 +373,22 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             Assert.IsAssignableFrom<PlatformAsset>(archive.GetAssetHost(drivenPlat.assetID).EvilHopAsset).Position);
         Assert.Contains(drivenPlat.assetID, countingContext.CommittedAssetIds);
 
-        // EvilHop and legacy driven entities updated accurately and committed in the single batch.
+        // EvilHop driven entities updated accurately and committed in the single batch; TSSM TRCK remains untouched AssetGeneric.
         AssertVectorEqual(
             new Vector3(12f, 5f, 1f) + delta0,
             Assert.IsAssignableFrom<SimpleObjectAsset>(archive.GetAssetHost(singleDriven.assetID).EvilHopAsset).Position);
         AssertVectorEqual(
             new Vector3(14f, 7f, 2f) + delta0,
             Assert.IsAssignableFrom<SimpleObjectAsset>(archive.GetAssetHost(dupDrivenEvil.assetID).EvilHopAsset).Position);
-        Assert.True(archive.GetHost(dupDrivenLegacy.assetID).TryGetLegacyAsset(out IndustrialPark.Assets.EntityAsset legacyDup));
-        AssertVectorEqual(
-            new Vector3(54f, 17f, 3f) + delta1,
-            new Vector3(legacyDup.PositionX, legacyDup.PositionY, legacyDup.PositionZ));
+        Assert.True(archive.GetHost(dupDrivenLegacy.assetID).TryGetLegacyAsset(out AssetGeneric legacyDup));
+        Assert.Equal(dupDrivenLegacyOriginalBytes, legacyDup.Data);
         AssertVectorEqual(
             new Vector3(25f, 15f, 4f) + delta0 + delta1,
             Assert.IsAssignableFrom<SimpleObjectAsset>(archive.GetAssetHost(multiDriverEntity.assetID).EvilHopAsset).Position);
 
         Assert.Contains(singleDriven.assetID, countingContext.CommittedAssetIds);
         Assert.Contains(dupDrivenEvil.assetID, countingContext.CommittedAssetIds);
-        Assert.Contains(dupDrivenLegacy.assetID, countingContext.CommittedAssetIds);
+        Assert.DoesNotContain(dupDrivenLegacy.assetID, countingContext.CommittedAssetIds);
         Assert.Contains(multiDriverEntity.assetID, countingContext.CommittedAssetIds);
     }
 
@@ -635,10 +619,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             CreatePlatform("FB_PLAT_1", new SharpVector3(10f, 0f, 0f), GameVersion.TSSM, "block_model"),
             CreatePlatform("FB_PLAT_2", new SharpVector3(60f, 0f, 0f), GameVersion.TSSM, "block_model")
         };
-        var driven = new AssetSIMP("FB_DRIVEN", new SharpVector3(15f, 3f, 0f), AssetTemplate.Simple_Object)
-        {
-            Links = [CreateDrivenByLink(fbAssets[4].assetID)]
-        };
+        var driven = CreateSimpleObject("FB_DRIVEN", new SharpVector3(15f, 3f, 0f), GameVersion.TSSM, drivenByIds: [fbAssets[4].assetID]);
         fbAssets.Add(driven);
         fbAssets.AddRange(BuildSyntheticSoundAssets(effectCount: 6, streamCount: 6, includeThera: false, out _, out _));
 
@@ -757,9 +738,9 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         var pickup3 = CreatePickup("PKUP_03", game, new SharpVector3(70f, 80f, 90f));
         var pickup4 = CreatePickup("PKUP_04", game, new SharpVector3(100f, 110f, 120f));
 
-        var simpA = new AssetSIMP("SIMP_KEEP_A", new SharpVector3(1f, 0f, 0f), AssetTemplate.Simple_Object);
-        var simpB = new AssetSIMP("SIMP_KEEP_B", new SharpVector3(2f, 0f, 0f), AssetTemplate.Simple_Object);
-        var simpC = new AssetSIMP("SIMP_KEEP_C", new SharpVector3(3f, 0f, 0f), AssetTemplate.Simple_Object);
+        var simpA = CreateSimpleObject("SIMP_KEEP_A", new SharpVector3(1f, 0f, 0f), game);
+        var simpB = CreateSimpleObject("SIMP_KEEP_B", new SharpVector3(2f, 0f, 0f), game);
+        var simpC = CreateSimpleObject("SIMP_KEEP_C", new SharpVector3(3f, 0f, 0f), game);
 
         var mixedVolumeGroup = CreateGroupAsset(
             "TEST_VOLUME_MIXED",
@@ -918,7 +899,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
 
         // Case 2: Zero pickups in Incredibles archive (returns false, volume group untouched).
         var emptyPath = Path.Combine(tempRoot, "empty_pkup.hip");
-        var simp = new AssetSIMP("ONLY_SIMP", new SharpVector3(0f, 0f, 0f), AssetTemplate.Simple_Object);
+        var simp = CreateSimpleObject("ONLY_SIMP", new SharpVector3(0f, 0f, 0f), GameVersion.Incredibles);
         var emptyVolume = CreateGroupAsset("EMPTY_VOLUME_GRUP", GameVersion.Incredibles, [simp.assetID]);
         WriteSyntheticHip(emptyPath, GameVersion.Incredibles, Platform.GameCube, [simp, emptyVolume]);
 
@@ -998,7 +979,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
 
         var assets = new List<Asset>(pickupCount + volumeGroupCount + nonVolumeGroupCount + fillerCount);
         var pickups = new List<Asset>(pickupCount);
-        var fillers = new List<AssetSIMP>(fillerCount);
+        var fillers = new List<Asset>(fillerCount);
 
         for (int i = 0; i < pickupCount; i++)
         {
@@ -1009,7 +990,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
 
         for (int i = 0; i < fillerCount; i++)
         {
-            var simp = new AssetSIMP($"BENCH_SIMP_{i:D4}", new SharpVector3(i, 0f, 0f), AssetTemplate.Simple_Object);
+            var simp = CreateSimpleObject($"BENCH_SIMP_{i:D4}", new SharpVector3(i, 0f, 0f), GameVersion.TSSM);
             fillers.Add(simp);
             assets.Add(simp);
         }
@@ -1112,7 +1093,7 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         int fillerIndex = 0;
         while (assets.Count < totalHosts)
         {
-            assets.Add(new AssetSIMP($"SIMP_FILL_{fillerIndex:D4}", new SharpVector3(fillerIndex, 0f, 0f), AssetTemplate.Simple_Object));
+            assets.Add(CreateSimpleObject($"SIMP_FILL_{fillerIndex:D4}", new SharpVector3(fillerIndex, 0f, 0f), GameVersion.BFBB));
             fillerIndex++;
         }
 
@@ -1136,17 +1117,14 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
         for (int i = 0; i < drivenCount; i++)
         {
             var targetPlat = platforms[i % platforms.Count];
-            var simp = new AssetSIMP($"DRIVEN_{i:D4}", new SharpVector3(i * 10f + 1f, i + 2f, 0f), AssetTemplate.Simple_Object)
-            {
-                Links = [CreateDrivenByLink(targetPlat.assetID)]
-            };
+            var simp = CreateSimpleObject($"DRIVEN_{i:D4}", new SharpVector3(i * 10f + 1f, i + 2f, 0f), GameVersion.TSSM, drivenByIds: [targetPlat.assetID]);
             assets.Add(simp);
         }
 
         int fillerIndex = 0;
         while (assets.Count < totalHosts)
         {
-            assets.Add(new AssetSIMP($"FILLER_{fillerIndex:D4}", new SharpVector3(fillerIndex, 0f, 0f), AssetTemplate.Simple_Object));
+            assets.Add(CreateSimpleObject($"FILLER_{fillerIndex:D4}", new SharpVector3(fillerIndex, 0f, 0f), GameVersion.TSSM));
             fillerIndex++;
         }
 
@@ -1314,6 +1292,35 @@ public sealed class RandomizerLookupOptimizationTests : IDisposable
             });
         }
         return CreateRawAssetFromEvilHop(plat, game, Platform.GameCube, AssetType.Platform);
+    }
+
+    private static Asset CreateSimpleObject(
+        string name,
+        SharpVector3 position,
+        GameVersion game,
+        AssetType assetType = AssetType.SimpleObject,
+        uint[] drivenByIds = null)
+    {
+        var simp = new SimpleObjectAsset
+        {
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = new Vector3(position.X, position.Y, position.Z),
+            Scale = Vector3.One
+        };
+        if (drivenByIds != null)
+        {
+            foreach (uint driverId in drivenByIds)
+            {
+                simp.Links.Add(new EvilHop.Assets.Link
+                {
+                    SourceEvent = (short)TSSMEvent.SceneBegin,
+                    DestinationEvent = (short)TSSMEvent.Drivenby,
+                    DestinationAssetId = new EvilHop.Common.AssetId(driverId)
+                });
+            }
+        }
+        return CreateRawAssetFromEvilHop(simp, game, Platform.GameCube, assetType);
     }
 
     private static Asset CreatePickup(string name, GameVersion game, SharpVector3 position, uint? pickRefId = null)
