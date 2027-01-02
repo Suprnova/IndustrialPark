@@ -21,11 +21,24 @@ public readonly record struct LinkReorderResult(
     bool Changed,
     int NewSelectedIndex);
 
+public enum LinkEditorField
+{
+    Time,
+    TargetAsset,
+    ArgumentAsset,
+    SourceCheckOrFlags,
+    Parameter1,
+    Parameter2,
+    Parameter3,
+    Parameter4,
+}
+
 public sealed class LinkEditorState
 {
     public const int ParameterCount = 4;
 
     private readonly List<Link> links;
+    private readonly SortedSet<LinkEditorField> invalidFields = [];
 
     public LinkEditorState(IEnumerable<Link> initialLinks = null)
     {
@@ -35,6 +48,55 @@ public sealed class LinkEditorState
     public IList<Link> Links => links;
 
     public int Count => links.Count;
+
+    public bool HasInvalidFields => invalidFields.Count > 0;
+
+    public bool CanConfirm => !HasInvalidFields;
+
+    public static LinkEditorField GetParameterField(int parameterIndex) => parameterIndex switch
+    {
+        0 => LinkEditorField.Parameter1,
+        1 => LinkEditorField.Parameter2,
+        2 => LinkEditorField.Parameter3,
+        3 => LinkEditorField.Parameter4,
+        _ => throw new ArgumentOutOfRangeException(nameof(parameterIndex), parameterIndex, "Parameter index must be between 0 and 3."),
+    };
+
+    public bool IsFieldInvalid(LinkEditorField field) => invalidFields.Contains(field);
+
+    public void SetFieldValidity(LinkEditorField field, bool isValid)
+    {
+        if (isValid)
+            invalidFields.Remove(field);
+        else
+            invalidFields.Add(field);
+    }
+
+    public void MarkFieldInvalid(LinkEditorField field) => invalidFields.Add(field);
+
+    public void MarkFieldValid(LinkEditorField field) => invalidFields.Remove(field);
+
+    public bool TryGetFirstInvalidField(out LinkEditorField field)
+    {
+        if (invalidFields.Count > 0)
+        {
+            field = invalidFields.Min;
+            return true;
+        }
+
+        field = default;
+        return false;
+    }
+
+    public void ClearFieldErrors() => invalidFields.Clear();
+
+    public void ClearParameterErrors()
+    {
+        invalidFields.Remove(LinkEditorField.Parameter1);
+        invalidFields.Remove(LinkEditorField.Parameter2);
+        invalidFields.Remove(LinkEditorField.Parameter3);
+        invalidFields.Remove(LinkEditorField.Parameter4);
+    }
 
     public static AssetID GetParameterAssetId(Link link, int parameterIndex)
     {
@@ -135,6 +197,7 @@ public sealed class LinkEditorState
         if (parameterIndex < 0 || parameterIndex >= ParameterCount)
             throw new ArgumentOutOfRangeException(nameof(parameterIndex), parameterIndex, "Parameter index must be between 0 and 3.");
 
+        LinkEditorField parameterField = GetParameterField(parameterIndex);
         IReadOnlyList<int> validIndices = GetSortedSelectionIndices(selectedIndices);
 
         try
@@ -156,6 +219,7 @@ public sealed class LinkEditorState
                         link.SetParameterKind(parameterIndex, LinkParameterKind.AssetId);
                 }
 
+                SetFieldValidity(parameterField, true);
                 return new LinkParameterEditResult(Succeeded: true, IsHexMode: true, ParsedAssetId: value, ParsedFloat: 0f);
             }
             else
@@ -172,11 +236,13 @@ public sealed class LinkEditorState
                         link.SetParameterKind(parameterIndex, LinkParameterKind.Float);
                 }
 
+                SetFieldValidity(parameterField, true);
                 return new LinkParameterEditResult(Succeeded: true, IsHexMode: false, ParsedAssetId: default, ParsedFloat: value);
             }
         }
         catch
         {
+            SetFieldValidity(parameterField, false);
             return new LinkParameterEditResult(Succeeded: false, IsHexMode: isHexMode, ParsedAssetId: default, ParsedFloat: 0f);
         }
     }
@@ -201,6 +267,7 @@ public sealed class LinkEditorState
                 foreach (int index in validIndices)
                     links[index].Flags = flags;
 
+                SetFieldValidity(LinkEditorField.SourceCheckOrFlags, true);
                 return new LinkSourceCheckOrFlagsEditResult(
                     Succeeded: true,
                     UpdatedSourceCheckReference: false,
@@ -217,6 +284,7 @@ public sealed class LinkEditorState
                 foreach (int index in validIndices)
                     links[index].SourceCheckAsset = sourceCheckAsset;
 
+                SetFieldValidity(LinkEditorField.SourceCheckOrFlags, true);
                 return new LinkSourceCheckOrFlagsEditResult(
                     Succeeded: true,
                     UpdatedSourceCheckReference: true,
@@ -224,6 +292,7 @@ public sealed class LinkEditorState
                     ParsedFlags: 0);
             }
 
+            SetFieldValidity(LinkEditorField.SourceCheckOrFlags, true);
             return new LinkSourceCheckOrFlagsEditResult(
                 Succeeded: true,
                 UpdatedSourceCheckReference: false,
@@ -232,6 +301,7 @@ public sealed class LinkEditorState
         }
         catch
         {
+            SetFieldValidity(LinkEditorField.SourceCheckOrFlags, false);
             return new LinkSourceCheckOrFlagsEditResult(
                 Succeeded: false,
                 UpdatedSourceCheckReference: false,
