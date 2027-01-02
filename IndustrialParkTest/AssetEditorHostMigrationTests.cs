@@ -3,6 +3,7 @@ using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Undo;
 using Newtonsoft.Json;
@@ -324,14 +325,14 @@ public sealed class AssetEditorHostMigrationTests
     {
         var cam = new StaticCameraAsset { Id = new AssetId(0x75000001u), Name = "EVIL_CAM" };
         var camHost = AssetHost.FromEvilHop(cam, GameVersion.BFBB, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupCam(camHost));
-        Assert.False(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(camHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupCam(camHost));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(camHost));
 
         int camNotifies = 0;
         camHost.AssetPropertyChanged += _ => camNotifies++;
-        Assert.True(AssetEditorActionCoordinator.ApplyCameraViewPosition(camHost, new Vector3(1f, 2f, 3f)));
+        Assert.True(AssetEditorSceneActions.ApplyCameraViewPosition(camHost, new Vector3(1f, 2f, 3f)));
         Assert.Equal(new NumVector3(1f, 2f, 3f), cam.Position);
-        Assert.True(AssetEditorActionCoordinator.ApplyCameraViewDirection(camHost, new Vector3(0f, 0f, 1f), new Vector3(0f, 1f, 0f), new Vector3(1f, 0f, 0f)));
+        Assert.True(AssetEditorSceneActions.ApplyCameraViewDirection(camHost, new Vector3(0f, 0f, 1f), new Vector3(0f, 1f, 0f), new Vector3(1f, 0f, 0f)));
         Assert.Equal(new NumVector3(0f, 0f, 1f), cam.Forward);
         Assert.Equal(new NumVector3(0f, 1f, 0f), cam.Up);
         Assert.Equal(new NumVector3(-1f, 0f, 0f), cam.Left);
@@ -341,11 +342,11 @@ public sealed class AssetEditorHostMigrationTests
         group.Items.Add(new AssetId(0x11111111u));
         group.Items.Add(new AssetId(0u));
         var groupHost = AssetHost.FromEvilHop(group, GameVersion.BFBB, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(groupHost));
-        Assert.Equal("group", AssetEditorActionCoordinator.GetAddSelectedItemsText(groupHost));
-        Assert.Equal([0x11111111u], AssetEditorActionCoordinator.GetAddSelectedItems(groupHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(groupHost, [0x11111111u, 0x22222222u]));
-        Assert.Equal([0x11111111u, 0x22222222u], AssetEditorActionCoordinator.GetAddSelectedItems(groupHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(groupHost));
+        Assert.Equal("group", EvilHopAddSelectedAdapter.GetItemsText(groupHost));
+        Assert.Equal([0x11111111u], EvilHopAddSelectedAdapter.GetItems(groupHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(groupHost, [0x11111111u, 0x22222222u]));
+        Assert.Equal([0x11111111u, 0x22222222u], EvilHopAddSelectedAdapter.GetItems(groupHost));
 
         var fog = new FogAsset
         {
@@ -356,8 +357,8 @@ public sealed class AssetEditorHostMigrationTests
             Density = 0.75f
         };
         var fogHost = AssetHost.FromEvilHop(fog, GameVersion.BFBB, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupFog(fogHost));
-        Assert.True(AssetEditorActionCoordinator.TryCreateFogPreviewState(fogHost, out var fogState));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupFog(fogHost));
+        Assert.True(AssetEditorSceneActions.TryCreateFogPreviewState(fogHost, out var fogState));
         Assert.Equal(fogHost.AssetID, fogState.AssetID);
         Assert.Equal(15f, fogState.StartDistance);
         Assert.Equal(120f, fogState.EndDistance);
@@ -377,7 +378,7 @@ public sealed class AssetEditorHostMigrationTests
             Enabled = true
         });
         var scriptHost = AssetHost.FromEvilHop(script, GameVersion.BFBB, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupScrp(scriptHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupScrp(scriptHost));
         var converted = ScriptToTimerGroupConverter.ConvertScriptHostToGroupOfTimerHosts(scriptHost, Platform.GameCube, _ => false);
         Assert.Equal(2, converted.Count);
         var convertedGroup = Assert.IsType<GroupAsset>(converted[0].EvilHopAsset);
@@ -391,7 +392,7 @@ public sealed class AssetEditorHostMigrationTests
         wire.Vertices.Add(new NumVector3(4f, 5f, 6f));
         wire.Lines.Add(new WireframeAsset.Line(0, 1));
         var wireHost = AssetHost.FromEvilHop(wire, GameVersion.BFBB, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupWire(wireHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupWire(wireHost));
 
         string tempObj = Path.Combine(Path.GetTempPath(), $"evil_wire_{Guid.NewGuid():N}.obj");
         try
@@ -422,17 +423,17 @@ public sealed class AssetEditorHostMigrationTests
             Scale = new NumVector3(2f, 3f, 4f)
         };
         var simpHost = AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(simpHost));
-        Assert.True(AssetEditorActionCoordinator.CanSetupBakeScaleRot(simpHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(simpHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(simpHost));
 
         var triggerHost = AssetHost.FromEvilHop(
             new TriggerAsset { Id = new AssetId(0x75000008u), Name = "EVIL_TRIG" },
             GameVersion.BFBB,
             Platform.GameCube);
-        Assert.True(AssetEditorActionCoordinator.CanSetupCopyPasteTransformation(triggerHost));
-        Assert.False(AssetEditorActionCoordinator.CanSetupBakeScaleRot(triggerHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(triggerHost));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(triggerHost));
 
-        var transform = AssetEditorActionCoordinator.GetHostTransformation(simpHost);
+        var transform = AssetTransformationCoordinator.Default.GetHostTransformation(simpHost);
         Assert.NotNull(transform);
         Assert.Equal(10f, transform._positionX);
         Assert.Equal(0.5f, transform._yaw, precision: 4);
@@ -442,7 +443,7 @@ public sealed class AssetEditorHostMigrationTests
         var targetSimpHost = AssetHost.FromEvilHop(targetSimp, GameVersion.BFBB, Platform.GameCube);
         int pasteNotifies = 0;
         targetSimpHost.AssetPropertyChanged += _ => pasteNotifies++;
-        Assert.True(AssetEditorActionCoordinator.SetHostTransformation(targetSimpHost, transform));
+        Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(targetSimpHost, transform));
         Assert.Equal(new NumVector3(10f, 20f, 30f), targetSimp.Position);
         Assert.Equal(0.5f, targetSimp.Angle.X, precision: 4);
         Assert.Equal(new NumVector3(2f, 3f, 4f), targetSimp.Scale);
@@ -642,11 +643,11 @@ public sealed class AssetEditorHostMigrationTests
         var groupHost = AssetHost.FromEvilHop(group, GameVersion.BFBB, Platform.GameCube);
         int groupNotifies = 0;
         groupHost.AssetPropertyChanged += hard => { if (hard) groupNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(groupHost));
-        Assert.Equal("group", AssetEditorActionCoordinator.GetAddSelectedItemsText(groupHost));
-        Assert.Equal([0x10000001u], AssetEditorActionCoordinator.GetAddSelectedItems(groupHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(groupHost, [0u, 0x10000001u, 0x10000002u, 0x10000002u]));
-        Assert.Equal([0x10000001u, 0x10000002u], AssetEditorActionCoordinator.GetAddSelectedItems(groupHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(groupHost));
+        Assert.Equal("group", EvilHopAddSelectedAdapter.GetItemsText(groupHost));
+        Assert.Equal([0x10000001u], EvilHopAddSelectedAdapter.GetItems(groupHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(groupHost, [0u, 0x10000001u, 0x10000002u, 0x10000002u]));
+        Assert.Equal([0x10000001u, 0x10000002u], EvilHopAddSelectedAdapter.GetItems(groupHost));
         Assert.Equal(1, groupNotifies);
 
         // 2. CollisionTableAsset
@@ -660,10 +661,10 @@ public sealed class AssetEditorHostMigrationTests
         var collHost = AssetHost.FromEvilHop(coll, GameVersion.BFBB, Platform.GameCube);
         int collNotifies = 0;
         collHost.AssetPropertyChanged += hard => { if (hard) collNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(collHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(collHost));
-        Assert.Equal([0x20000001u, 0x20000002u], AssetEditorActionCoordinator.GetAddSelectedItems(collHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(collHost, [0u, 0x20000001u, 0x20000003u]));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(collHost));
+        Assert.Equal("entries", EvilHopAddSelectedAdapter.GetItemsText(collHost));
+        Assert.Equal([0x20000001u, 0x20000002u], EvilHopAddSelectedAdapter.GetItems(collHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(collHost, [0u, 0x20000001u, 0x20000003u]));
         Assert.Equal(2, coll.Entries.Count);
         Assert.Equal(0x20000001u, coll.Entries[0].ModelId.Value);
         Assert.Equal(0u, coll.Entries[0].CollisionModelId.Value);
@@ -682,10 +683,10 @@ public sealed class AssetEditorHostMigrationTests
         var lodtHost = AssetHost.FromEvilHop(lodt, GameVersion.BFBB, Platform.GameCube);
         int lodtNotifies = 0;
         lodtHost.AssetPropertyChanged += hard => { if (hard) lodtNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(lodtHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(lodtHost));
-        Assert.Equal([0x30000001u, 0x30000002u, 0x30000004u], AssetEditorActionCoordinator.GetAddSelectedItems(lodtHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(lodtHost, [0u, 0x30000001u, 0x30000005u]));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(lodtHost));
+        Assert.Equal("entries", EvilHopAddSelectedAdapter.GetItemsText(lodtHost));
+        Assert.Equal([0x30000001u, 0x30000002u, 0x30000004u], EvilHopAddSelectedAdapter.GetItems(lodtHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(lodtHost, [0u, 0x30000001u, 0x30000005u]));
         Assert.Equal(2, lodt.Entries.Count);
         Assert.Equal(0x30000001u, lodt.Entries[0].BaseModelId.Value);
         Assert.Equal(100f, lodt.Entries[0].NoRenderDistance);
@@ -701,10 +702,10 @@ public sealed class AssetEditorHostMigrationTests
         var piptHost = AssetHost.FromEvilHop(pipt, GameVersion.BFBB, Platform.GameCube);
         int piptNotifies = 0;
         piptHost.AssetPropertyChanged += hard => { if (hard) piptNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(piptHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(piptHost));
-        Assert.Equal([0x40000001u], AssetEditorActionCoordinator.GetAddSelectedItems(piptHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(piptHost, [0u, 0x40000001u, 0x40000002u, 0x40000002u]));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(piptHost));
+        Assert.Equal("entries", EvilHopAddSelectedAdapter.GetItemsText(piptHost));
+        Assert.Equal([0x40000001u], EvilHopAddSelectedAdapter.GetItems(piptHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(piptHost, [0u, 0x40000001u, 0x40000002u, 0x40000002u]));
         Assert.Equal(4, pipt.Entries.Count);
         Assert.Equal(0x40000002u, pipt.Entries[3].ModelId.Value);
         Assert.Equal(0xFFFFFFFFu, pipt.Entries[3].SubObjectBits);
@@ -721,10 +722,10 @@ public sealed class AssetEditorHostMigrationTests
         var shdwHost = AssetHost.FromEvilHop(shdw, GameVersion.BFBB, Platform.GameCube);
         int shdwNotifies = 0;
         shdwHost.AssetPropertyChanged += hard => { if (hard) shdwNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(shdwHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(shdwHost));
-        Assert.Equal([0x50000001u, 0x50000002u], AssetEditorActionCoordinator.GetAddSelectedItems(shdwHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(shdwHost, [0u, 0x50000001u, 0x50000003u]));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(shdwHost));
+        Assert.Equal("entries", EvilHopAddSelectedAdapter.GetItemsText(shdwHost));
+        Assert.Equal([0x50000001u, 0x50000002u], EvilHopAddSelectedAdapter.GetItems(shdwHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(shdwHost, [0u, 0x50000001u, 0x50000003u]));
         Assert.Equal(2, shdw.Entries.Count);
         Assert.Equal(0x50000001u, shdw.Entries[0].ModelId.Value);
         Assert.Equal(0u, shdw.Entries[0].ShadowModelId.Value);
@@ -738,10 +739,10 @@ public sealed class AssetEditorHostMigrationTests
         var sgrpHost = AssetHost.FromEvilHop(sgrp, GameVersion.BFBB, Platform.GameCube);
         int sgrpNotifies = 0;
         sgrpHost.AssetPropertyChanged += hard => { if (hard) sgrpNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(sgrpHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(sgrpHost));
-        Assert.Equal([0x60000001u], AssetEditorActionCoordinator.GetAddSelectedItems(sgrpHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(sgrpHost, [0u, 0x60000001u, 0x60000002u, 0x60000002u]));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(sgrpHost));
+        Assert.Equal("entries", EvilHopAddSelectedAdapter.GetItemsText(sgrpHost));
+        Assert.Equal([0x60000001u], EvilHopAddSelectedAdapter.GetItems(sgrpHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(sgrpHost, [0u, 0x60000001u, 0x60000002u, 0x60000002u]));
         Assert.Equal(3, sgrp.Entries.Count);
         Assert.Equal(0x60000002u, sgrp.Entries[2].SoundId.Value);
         Assert.Equal(0.8f, sgrp.Entries[2].Volume);
@@ -754,11 +755,11 @@ public sealed class AssetEditorHostMigrationTests
         var mvptHost = AssetHost.FromEvilHop(mvpt, GameVersion.BFBB, Platform.GameCube);
         int mvptNotifies = 0;
         mvptHost.AssetPropertyChanged += hard => { if (hard) mvptNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(mvptHost));
-        Assert.Equal("next", AssetEditorActionCoordinator.GetAddSelectedItemsText(mvptHost));
-        Assert.Equal([0x70000001u], AssetEditorActionCoordinator.GetAddSelectedItems(mvptHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(mvptHost, [0u, 0x70000001u, 0x70000002u, 0x70000002u]));
-        Assert.Equal([0x70000001u, 0x70000002u], AssetEditorActionCoordinator.GetAddSelectedItems(mvptHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(mvptHost));
+        Assert.Equal("next", EvilHopAddSelectedAdapter.GetItemsText(mvptHost));
+        Assert.Equal([0x70000001u], EvilHopAddSelectedAdapter.GetItems(mvptHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(mvptHost, [0u, 0x70000001u, 0x70000002u, 0x70000002u]));
+        Assert.Equal([0x70000001u, 0x70000002u], EvilHopAddSelectedAdapter.GetItems(mvptHost));
         Assert.Equal(1, mvptNotifies);
 
         // 8. AnimationListAsset (10-slot limit, fills zero slots in order, ignores zeros)
@@ -769,11 +770,11 @@ public sealed class AssetEditorHostMigrationTests
         var alstHost = AssetHost.FromEvilHop(alst, GameVersion.BFBB, Platform.GameCube);
         int alstNotifies = 0;
         alstHost.AssetPropertyChanged += hard => { if (hard) alstNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(alstHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(alstHost));
-        Assert.Equal([0x80000001u, 0x80000003u], AssetEditorActionCoordinator.GetAddSelectedItems(alstHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(alstHost));
+        Assert.Equal("entries", EvilHopAddSelectedAdapter.GetItemsText(alstHost));
+        Assert.Equal([0x80000001u, 0x80000003u], EvilHopAddSelectedAdapter.GetItems(alstHost));
         uint[] manyIds = [0u, 0x81u, 0x82u, 0x83u, 0x84u, 0x85u, 0x86u, 0x87u, 0x88u, 0x89u, 0x8Au];
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(alstHost, manyIds));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(alstHost, manyIds));
         Assert.Equal(10, alst.Ids.Length);
         Assert.Equal(0x80000001u, alst.Ids[0].Value);
         Assert.Equal(0x81u, alst.Ids[1].Value);
@@ -790,25 +791,25 @@ public sealed class AssetEditorHostMigrationTests
         var ringControlHost = AssetHost.FromEvilHop(ringControl, GameVersion.BFBB, Platform.GameCube);
         int ringControlNotifies = 0;
         ringControlHost.AssetPropertyChanged += hard => { if (hard) ringControlNotifies++; };
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(ringControlHost));
-        Assert.Equal("rings", AssetEditorActionCoordinator.GetAddSelectedItemsText(ringControlHost));
-        Assert.Equal([0x90000001u], AssetEditorActionCoordinator.GetAddSelectedItems(ringControlHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(ringControlHost, [0u, 0x90000001u, 0x90000002u, 0x90000002u]));
-        Assert.Equal([0x90000001u, 0x90000002u], AssetEditorActionCoordinator.GetAddSelectedItems(ringControlHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(ringControlHost));
+        Assert.Equal("rings", EvilHopAddSelectedAdapter.GetItemsText(ringControlHost));
+        Assert.Equal([0x90000001u], EvilHopAddSelectedAdapter.GetItems(ringControlHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(ringControlHost, [0u, 0x90000001u, 0x90000002u, 0x90000002u]));
+        Assert.Equal([0x90000001u, 0x90000002u], EvilHopAddSelectedAdapter.GetItems(ringControlHost));
         Assert.Equal(1, ringControlNotifies);
 
         // 10. EvilHop SoundGroupAsset IAssetAddSelected support
         var evilSgrpHost = WaveBTestFixtures.CreateSoundGroupHost("EVIL_SGRP");
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(evilSgrpHost));
-        Assert.Equal("entries", AssetEditorActionCoordinator.GetAddSelectedItemsText(evilSgrpHost));
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(evilSgrpHost, [0xA0000001u]));
-        Assert.Equal([0xA0000001u], AssetEditorActionCoordinator.GetAddSelectedItems(evilSgrpHost));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(evilSgrpHost));
+        Assert.Equal("entries", EvilHopAddSelectedAdapter.GetItemsText(evilSgrpHost));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(evilSgrpHost, [0xA0000001u]));
+        Assert.Equal([0xA0000001u], EvilHopAddSelectedAdapter.GetItems(evilSgrpHost));
 
         var timerHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x78000010u), Name = "EVIL_TIMR" }, GameVersion.BFBB, Platform.GameCube);
-        Assert.False(AssetEditorActionCoordinator.CanSetupAddSelected(timerHost));
-        Assert.Equal("items", AssetEditorActionCoordinator.GetAddSelectedItemsText(timerHost));
-        Assert.Empty(AssetEditorActionCoordinator.GetAddSelectedItems(timerHost));
-        Assert.False(AssetEditorActionCoordinator.AddSelectedItemsToHost(timerHost, [0xB0000001u]));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupAddSelected(timerHost));
+        Assert.Equal("items", EvilHopAddSelectedAdapter.GetItemsText(timerHost));
+        Assert.Empty(EvilHopAddSelectedAdapter.GetItems(timerHost));
+        Assert.False(EvilHopAddSelectedAdapter.AddItems(timerHost, [0xB0000001u]));
     }
 
     [Fact]
@@ -826,7 +827,7 @@ public sealed class AssetEditorHostMigrationTests
         collHost.AssetPropertyChanged += hard => { if (hard) collNotifies++; };
 
         // Incoming [0, A(0x10), B(0x40), A(0x10), 0, C(0x30)] -> tail must be [B(0x40), A(0x10), C(0x30)]
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(collHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(collHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
         Assert.Equal(1, collNotifies);
         Assert.Equal([0u, 0x20u, 0x40u, 0x10u, 0x30u], coll.Entries.Select(e => e.ModelId.Value).ToArray());
         // Existing zero-keyed and unreplaced entries keep their original secondary fields
@@ -850,7 +851,7 @@ public sealed class AssetEditorHostMigrationTests
         int lodtNotifies = 0;
         lodtHost.AssetPropertyChanged += hard => { if (hard) lodtNotifies++; };
 
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(lodtHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(lodtHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
         Assert.Equal(1, lodtNotifies);
         Assert.Equal([0u, 0x20u, 0x40u, 0x10u, 0x30u], lodt.Entries.Select(e => e.BaseModelId.Value).ToArray());
         Assert.Equal(0xA001u, lodt.Entries[0].Lod1ModelId.Value);
@@ -876,7 +877,7 @@ public sealed class AssetEditorHostMigrationTests
         int shdwNotifies = 0;
         shdwHost.AssetPropertyChanged += hard => { if (hard) shdwNotifies++; };
 
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(shdwHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(shdwHost, [0u, 0x10u, 0x40u, 0x10u, 0u, 0x30u]));
         Assert.Equal(1, shdwNotifies);
         Assert.Equal([0u, 0x20u, 0x40u, 0x10u, 0x30u], shdw.Entries.Select(e => e.ModelId.Value).ToArray());
         Assert.Equal(0xB001u, shdw.Entries[0].ShadowModelId.Value);
@@ -900,7 +901,7 @@ public sealed class AssetEditorHostMigrationTests
 
         for (int i = 0; i < noOpSelections.Length; i++)
         {
-            Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(collHost, noOpSelections[i]));
+            Assert.True(EvilHopAddSelectedAdapter.AddItems(collHost, noOpSelections[i]));
             Assert.Equal(i + 1, collNotifies);
             Assert.Equal([0u, 0x222u], coll.Entries.Select(e => e.ModelId.Value).ToArray());
             Assert.Equal(0x111u, coll.Entries[0].CollisionModelId.Value);
@@ -917,7 +918,7 @@ public sealed class AssetEditorHostMigrationTests
 
         for (int i = 0; i < noOpSelections.Length; i++)
         {
-            Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(lodtHost, noOpSelections[i]));
+            Assert.True(EvilHopAddSelectedAdapter.AddItems(lodtHost, noOpSelections[i]));
             Assert.Equal(i + 1, lodtNotifies);
             Assert.Equal([0u, 0x222u], lodt.Entries.Select(e => e.BaseModelId.Value).ToArray());
             Assert.Equal(42f, lodt.Entries[0].NoRenderDistance);
@@ -934,7 +935,7 @@ public sealed class AssetEditorHostMigrationTests
 
         for (int i = 0; i < noOpSelections.Length; i++)
         {
-            Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(shdwHost, noOpSelections[i]));
+            Assert.True(EvilHopAddSelectedAdapter.AddItems(shdwHost, noOpSelections[i]));
             Assert.Equal(i + 1, shdwNotifies);
             Assert.Equal([0u, 0x222u], shdw.Entries.Select(e => e.ModelId.Value).ToArray());
             Assert.Equal(0x444u, shdw.Entries[0].ShadowModelId.Value);
@@ -957,11 +958,11 @@ public sealed class AssetEditorHostMigrationTests
             selectedIds[i] = (uint)(100_000 + i);
 
         // Warm up JIT and static delegate caches outside the measured allocation window
-        AssetEditorActionCoordinator.AddSelectedItemsToHost(
+        EvilHopAddSelectedAdapter.AddItems(
             AssetHost.FromEvilHop(new CollisionTableAsset(), GameVersion.BFBB, Platform.GameCube), [1u]);
-        AssetEditorActionCoordinator.AddSelectedItemsToHost(
+        EvilHopAddSelectedAdapter.AddItems(
             AssetHost.FromEvilHop(new LODTableAsset(), GameVersion.BFBB, Platform.GameCube), [1u]);
-        AssetEditorActionCoordinator.AddSelectedItemsToHost(
+        EvilHopAddSelectedAdapter.AddItems(
             AssetHost.FromEvilHop(new SimpleShadowTableAsset(), GameVersion.BFBB, Platform.GameCube), [1u]);
 
         // CollisionTableAsset (baseline quadratic RemoveWhere allocates ~111 KB due to per-ID closures/predicates)
@@ -971,7 +972,7 @@ public sealed class AssetEditorHostMigrationTests
         var collHost = AssetHost.FromEvilHop(coll, GameVersion.BFBB, Platform.GameCube);
 
         long collBefore = GC.GetAllocatedBytesForCurrentThread();
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(collHost, selectedIds));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(collHost, selectedIds));
         long collAllocated = GC.GetAllocatedBytesForCurrentThread() - collBefore;
         Assert.Equal(1500, coll.Entries.Count);
         Assert.True(collAllocated <= 75_000, $"Expected COLL allocation <= 75,000 B, actual: {collAllocated:N0} B");
@@ -983,7 +984,7 @@ public sealed class AssetEditorHostMigrationTests
         var lodtHost = AssetHost.FromEvilHop(lodt, GameVersion.BFBB, Platform.GameCube);
 
         long lodtBefore = GC.GetAllocatedBytesForCurrentThread();
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(lodtHost, selectedIds));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(lodtHost, selectedIds));
         long lodtAllocated = GC.GetAllocatedBytesForCurrentThread() - lodtBefore;
         Assert.Equal(1500, lodt.Entries.Count);
         Assert.True(lodtAllocated <= 125_000, $"Expected LODT allocation <= 125,000 B, actual: {lodtAllocated:N0} B");
@@ -995,7 +996,7 @@ public sealed class AssetEditorHostMigrationTests
         var shdwHost = AssetHost.FromEvilHop(shdw, GameVersion.BFBB, Platform.GameCube);
 
         long shdwBefore = GC.GetAllocatedBytesForCurrentThread();
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(shdwHost, selectedIds));
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(shdwHost, selectedIds));
         long shdwAllocated = GC.GetAllocatedBytesForCurrentThread() - shdwBefore;
         Assert.Equal(1500, shdw.Entries.Count);
         Assert.True(shdwAllocated <= 75_000, $"Expected SHDW allocation <= 75,000 B, actual: {shdwAllocated:N0} B");

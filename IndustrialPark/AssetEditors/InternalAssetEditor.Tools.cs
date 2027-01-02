@@ -1,4 +1,5 @@
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Properties;
 using System;
@@ -76,7 +77,7 @@ public partial class InternalAssetEditor
     private void SetupForAddSelected()
     {
         AddRow();
-        string itemsText = AssetEditorActionCoordinator.GetAddSelectedItemsText(assetHost);
+        string itemsText = EvilHopAddSelectedAdapter.GetItemsText(assetHost);
         AddTool($"Select {itemsText} assets", (_, _) =>
         {
             if (!CanRunToolAction() || Program.ArchiveManager == null)
@@ -131,7 +132,7 @@ public partial class InternalAssetEditor
             if (!CanRunToolAction())
                 return;
 
-            if (!AssetEditorActionCoordinator.TryCopyHostTransformation(assetHost, Clipboard.SetText, out var error) &&
+            if (!AssetTransformationCoordinator.Default.TryCopyHostTransformation(assetHost, Clipboard.SetText, out var error) &&
                 error != null)
             {
                 ShowToolError($"Unable to copy transformation to clipboard: {error.Message}");
@@ -143,10 +144,10 @@ public partial class InternalAssetEditor
             if (!CanRunToolAction())
                 return;
 
-            if (!AssetEditorActionCoordinator.TryPasteHostTransformation(assetHost, Clipboard.GetText, out var error) &&
+            if (!AssetTransformationCoordinator.Default.TryPasteHostTransformation(assetHost, Clipboard.GetText, out var error) &&
                 error != null)
             {
-                ShowToolError(AssetEditorActionCoordinator.FormatPasteTransformationError(error.Message), showErrorIcon: false);
+                ShowToolError(AssetTransformationCoordinator.FormatPasteTransformationError(error.Message), showErrorIcon: false);
             }
         });
     }
@@ -208,7 +209,7 @@ public partial class InternalAssetEditor
                 };
         }
 
-        AddBakeTool("Bake Rotation", Resources.BakeRotationDescription, "bake rotation", host => AssetEditorActionCoordinator.ApplyHostBakeRotation(host, archiveEditor?.archive?.Host));
-        AddBakeTool("Bake Scale", Resources.BakeScaleDescription, "bake scale", host => AssetEditorActionCoordinator.ApplyHostBakeScale(host, archiveEditor?.archive?.Host));
+        AddBakeTool("Bake Rotation", Resources.BakeRotationDescription, "bake rotation", host => AssetEditorSceneActions.ApplyHostBakeRotation(host, archiveEditor?.archive?.Host));
+        AddBakeTool("Bake Scale", Resources.BakeScaleDescription, "bake scale", host => AssetEditorSceneActions.ApplyHostBakeScale(host, archiveEditor?.archive?.Host));
     }
 }

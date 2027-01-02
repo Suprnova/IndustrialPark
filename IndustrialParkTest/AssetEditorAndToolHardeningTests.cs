@@ -2,6 +2,7 @@ using DiscordRPC;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Scripting;
 using RenderWareFile;
@@ -965,7 +966,7 @@ public class AssetEditorAndToolHardeningTests
         var otherJsp = new AssetJSP("LEVEL_JSP_2", AssetType.JSP, [0x99]);
         jspInfo.JSP_AssetIDs = [matchingJsp.assetID];
 
-        bool ok = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+        bool ok = AssetTransferPreparationService.TryPrepareJspInfoGeneration(
             () => jspInfo,
             () => GameVersion.BFBB,
             () => Platform.GameCube,
@@ -987,7 +988,7 @@ public class AssetEditorAndToolHardeningTests
         Assert.Equal(0x10, input.JspData[0][0]);
 
         // Null current asset is captured cleanly instead of throwing
-        bool nullAssetOk = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+        bool nullAssetOk = AssetTransferPreparationService.TryPrepareJspInfoGeneration(
             () => null,
             () => GameVersion.BFBB,
             () => Platform.GameCube,
@@ -998,7 +999,7 @@ public class AssetEditorAndToolHardeningTests
         Assert.IsType<InvalidOperationException>(nullAssetError);
 
         // Exceptions during archive/asset lookup are captured cleanly
-        bool lookupFailedOk = AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+        bool lookupFailedOk = AssetTransferPreparationService.TryPrepareJspInfoGeneration(
             () => jspInfo,
             () => GameVersion.BFBB,
             () => Platform.GameCube,
@@ -1013,7 +1014,7 @@ public class AssetEditorAndToolHardeningTests
     [Fact]
     public void AssetEditorActionCoordinator_FormatPasteTransformationError_FormatsMessageWithoutStrayDollarSign()
     {
-        string formatted = AssetEditorActionCoordinator.FormatPasteTransformationError("no transformation found");
+        string formatted = AssetTransformationCoordinator.FormatPasteTransformationError("no transformation found");
         Assert.Equal(
             "There was an error pasting the transformation from clipboard: no transformation found. Are you sure you have a transformation copied?",
             formatted);

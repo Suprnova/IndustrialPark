@@ -1,4 +1,5 @@
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using System;
@@ -30,7 +31,7 @@ public partial class InternalAssetEditor
             Archive archive = context.ExpectedArchive;
             Action<Exception> showError = ex => ShowToolError($"Unable to generate JSPInfo: {ex.Message}");
 
-            if (!AssetEditorActionCoordinator.TryPrepareJspInfoGeneration(
+            if (!AssetTransferPreparationService.TryPrepareJspInfoGeneration(
                     () => GetCurrentAsset<AssetJSP_INFO>(),
                     () => archive.Game,
                     () => archive.Platform,
@@ -122,7 +123,7 @@ public partial class InternalAssetEditor
         if (!CanContinueModalAction(context))
             return new AsyncProgressResult<bool>(Executed: false, Canceled: false, Value: false, Error: null);
 
-        if (!AssetEditorActionCoordinator.TryPrepareCutsceneExport(
+        if (!AssetTransferPreparationService.TryPrepareCutsceneExport(
                 () => GetCurrentAsset<AssetCSN>(),
                 () => archiveEditor?.archive?.Platform,
                 out var input,

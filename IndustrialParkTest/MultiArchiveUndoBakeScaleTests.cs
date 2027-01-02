@@ -4,6 +4,7 @@ using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using IndustrialPark.Async;
 using IndustrialPark.Undo;
@@ -652,7 +653,7 @@ public sealed class MultiArchiveUndoBakeScaleTests
         hipHarness.HistoryManager.AddAsset(simpHost);
         simpHost.AssetPropertyChanged += hard => hipHarness.HistoryManager.FlushChangesToUndoBuffer(hipHarness.Editor, simpHost, hard);
 
-        Assert.True(AssetEditorActionCoordinator.ApplyHostBakeScale(simpHost, archiveHost));
+        Assert.True(AssetEditorSceneActions.ApplyHostBakeScale(simpHost, archiveHost));
 
         // Exactly ONE combined MultiAction covering both archives
         Assert.Equal(1, undoBuffer.ActionCount);
@@ -719,7 +720,7 @@ public sealed class MultiArchiveUndoBakeScaleTests
         hipHarness.HistoryManager.AddAsset(simpHost);
         simpHost.AssetPropertyChanged += hard => hipHarness.HistoryManager.FlushChangesToUndoBuffer(hipHarness.Editor, simpHost, hard);
 
-        Assert.True(AssetEditorActionCoordinator.ApplyHostBakeRotation(simpHost, archiveHost));
+        Assert.True(AssetEditorSceneActions.ApplyHostBakeRotation(simpHost, archiveHost));
 
         Assert.Equal(1, undoBuffer.ActionCount);
         uint bakedModelId = simp.Physical.ModelId.Value;

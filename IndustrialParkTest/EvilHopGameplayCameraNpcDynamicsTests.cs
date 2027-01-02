@@ -4,6 +4,7 @@ using EvilHop.Serialization;
 using IndustrialPark;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
+using IndustrialPark.AssetEditors;
 using IndustrialPark.Assets;
 using SharpDX;
 using System;
@@ -383,19 +384,19 @@ public sealed class EvilHopGameplayCameraNpcDynamicsTests
         Assert.Equal("Dynamic", modelsProp.Category);
         Assert.IsType<AssetPropertyCollectionEditor>(modelsProp.GetEditor(typeof(UITypeEditor)));
 
-        // AddSelected adapter via AssetEditorActionCoordinator
+        // AddSelected adapter via AssetEditorCapabilityResolver and EvilHopAddSelectedAdapter
         var host = AssetHost.FromEvilHop(rubble, GameVersion.Incredibles, Platform.GameCube);
         int hardChangeNotifies = 0;
         host.AssetPropertyChanged += hard => { if (hard) hardChangeNotifies++; };
 
-        Assert.True(AssetEditorActionCoordinator.CanSetupAddSelected(host));
-        Assert.Equal("models", AssetEditorActionCoordinator.GetAddSelectedItemsText(host));
-        Assert.Equal([0x70000001u], AssetEditorActionCoordinator.GetAddSelectedItems(host));
+        Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(host));
+        Assert.Equal("models", EvilHopAddSelectedAdapter.GetItemsText(host));
+        Assert.Equal([0x70000001u], EvilHopAddSelectedAdapter.GetItems(host));
 
-        Assert.True(AssetEditorActionCoordinator.AddSelectedItemsToHost(
+        Assert.True(EvilHopAddSelectedAdapter.AddItems(
             host,
             [0u, 0x70000001u, 0x70000002u, 0x70000002u, 0x70000003u]));
-        Assert.Equal([0x70000001u, 0x70000002u, 0x70000003u], AssetEditorActionCoordinator.GetAddSelectedItems(host));
+        Assert.Equal([0x70000001u, 0x70000002u, 0x70000003u], EvilHopAddSelectedAdapter.GetItems(host));
         Assert.Equal(1, hardChangeNotifies);
     }
 
