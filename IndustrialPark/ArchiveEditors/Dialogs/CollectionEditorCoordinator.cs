@@ -114,7 +114,7 @@ namespace IndustrialPark.ArchiveEditors
 
             return item != null && (
                 isGenericAssetData ||
-                FormatProfileFieldPolicy.HidesAnyProperty(item.GetType(), formatProfile) ||
+                FormatProfileFieldPolicy.NeedsProfileContext(item.GetType(), formatProfile) ||
                 (formatProfile != null && item is AnimationTableAsset.Effect))
                 ? DynamicTypeDescriptor.Create(item, formatProfile)
                 : item;

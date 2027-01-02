@@ -21,22 +21,26 @@ internal static class FormatProfileFieldPolicy
 
     private sealed record NestedTypeMetadata(
         (Type OwnerAssetType, string PathPrefix)[] Owners,
-        FrozenSet<string> AllProperties);
+        FrozenSet<string> AllProperties,
+        FrozenSet<string> AllPhysicalProperties);
 
     private sealed class PolicyIndex
     {
         public FrozenDictionary<Type, FrozenSet<string>> AllLogicalPropertiesByAsset { get; }
         public FrozenDictionary<Type, FrozenSet<string>> AllPhysicalPropertiesByAsset { get; }
         public FrozenDictionary<Type, NestedTypeMetadata> NestedTypes { get; }
+        public FrozenDictionary<Type, Type[]> ChildNestedTypes { get; }
 
         public PolicyIndex(
             FrozenDictionary<Type, FrozenSet<string>> allLogicalPropertiesByAsset,
             FrozenDictionary<Type, FrozenSet<string>> allPhysicalPropertiesByAsset,
-            FrozenDictionary<Type, NestedTypeMetadata> nestedTypes)
+            FrozenDictionary<Type, NestedTypeMetadata> nestedTypes,
+            FrozenDictionary<Type, Type[]> childNestedTypes)
         {
             AllLogicalPropertiesByAsset = allLogicalPropertiesByAsset;
             AllPhysicalPropertiesByAsset = allPhysicalPropertiesByAsset;
             NestedTypes = nestedTypes;
+            ChildNestedTypes = childNestedTypes;
         }
     }
 
@@ -44,7 +48,8 @@ internal static class FormatProfileFieldPolicy
     private static readonly Lazy<PolicyIndex> Index = new(BuildIndex);
 
     private static readonly ConcurrentDictionary<(Type OwnerType, FormatProfile Profile), FrozenSet<string>> HiddenPropertiesCache = new();
-    private static readonly ConcurrentDictionary<(Type OwnerAssetType, FormatProfile Profile), FrozenSet<string>> HiddenPhysicalPropertiesCache = new();
+    private static readonly ConcurrentDictionary<(Type OwnerType, FormatProfile Profile), FrozenSet<string>> HiddenPhysicalPropertiesCache = new();
+    private static readonly ConcurrentDictionary<(Type OwnerType, FormatProfile Profile), bool> NeedsProfileContextCache = new();
     private static readonly ConcurrentDictionary<(FrozenSet<string> First, FrozenSet<string> Second), FrozenSet<string>> CombinedHiddenSetsCache = new();
 
     /// <summary>
@@ -66,20 +71,36 @@ internal static class FormatProfileFieldPolicy
     }
 
     /// <summary>
-    /// Returns the cached set of <see cref="Asset.Physical"/> sub-property names hidden on
-    /// <paramref name="ownerAssetType"/> under <paramref name="profile"/>.
-    /// Returns an empty set when <paramref name="ownerAssetType"/> or <paramref name="profile"/> is
-    /// <see langword="null"/>, when <paramref name="ownerAssetType"/> is not an <see cref="Asset"/>,
-    /// when <paramref name="profile"/> has no platform, or when the profile does not support the type.
+    /// Returns the cached set of <c>.Physical</c> sub-property names hidden on
+    /// <paramref name="ownerType"/> under <paramref name="profile"/>. Supports both
+    /// <see cref="Asset"/> subclasses and nested EvilHop types with <c>.Physical</c> views.
+    /// Returns an empty set when <paramref name="ownerType"/> or <paramref name="profile"/> is
+    /// <see langword="null"/>, when <paramref name="profile"/> has no platform, or when the profile
+    /// does not support the type.
     /// </summary>
-    internal static FrozenSet<string> GetHiddenPhysicalProperties(Type ownerAssetType, FormatProfile profile)
+    internal static FrozenSet<string> GetHiddenPhysicalProperties(Type ownerType, FormatProfile profile)
     {
-        if (ownerAssetType == null || profile == null || profile.Platform == null || !typeof(Asset).IsAssignableFrom(ownerAssetType))
+        if (ownerType == null || profile == null || profile.Platform == null)
             return EmptySet;
 
         return HiddenPhysicalPropertiesCache.GetOrAdd(
-            (ownerAssetType, profile),
-            static key => ComputeHiddenPhysicalProperties(key.OwnerAssetType, key.Profile));
+            (ownerType, profile),
+            static key => ComputeHiddenPhysicalProperties(key.OwnerType, key.Profile));
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="ownerType"/>, its <c>.Physical</c> view,
+    /// or any reachable nested type hides at least one field under <paramref name="profile"/>.
+    /// Cached for zero managed allocations in steady state.
+    /// </summary>
+    internal static bool NeedsProfileContext(Type ownerType, FormatProfile profile)
+    {
+        if (ownerType == null || profile == null || profile.Platform == null)
+            return false;
+
+        return NeedsProfileContextCache.GetOrAdd(
+            (ownerType, profile),
+            static key => ComputeNeedsProfileContext(key.OwnerType, key.Profile));
     }
 
     /// <summary>
@@ -171,66 +192,207 @@ internal static class FormatProfileFieldPolicy
             return ComputeDifference(allLogical, present);
         }
 
-        if (index.NestedTypes.TryGetValue(ownerType, out NestedTypeMetadata nested))
+        List<NestedTypeMetadata> matchedNested = FindNestedTypeMetadataChain(index, ownerType);
+        if (matchedNested != null)
         {
             var present = new HashSet<string>(StringComparer.Ordinal);
-            (Type OwnerAssetType, string PathPrefix)[] owners = nested.Owners;
-            for (int i = 0; i < owners.Length; i++)
+            var allProps = matchedNested.Count == 1 ? null : new HashSet<string>(StringComparer.Ordinal);
+
+            for (int m = 0; m < matchedNested.Count; m++)
             {
-                (Type ownerAssetType, string pathPrefix) = owners[i];
-                IReadOnlyList<FieldPath> activePaths = FieldPaths.Of(ownerAssetType, profile);
-                if (activePaths.Count == 0)
+                NestedTypeMetadata nested = matchedNested[m];
+                if (nested.AllProperties.Count == 0)
                     continue;
 
-                for (int j = 0; j < activePaths.Count; j++)
+                if (allProps != null)
+                    allProps.UnionWith(nested.AllProperties);
+
+                (Type OwnerAssetType, string PathPrefix)[] owners = nested.Owners;
+                for (int i = 0; i < owners.Length; i++)
                 {
-                    FieldPath fieldPath = activePaths[j];
-                    if (fieldPath.Surface is not (FieldSurface.Logical or FieldSurface.Physical))
+                    (Type ownerAssetType, string pathPrefix) = owners[i];
+                    IReadOnlyList<FieldPath> activePaths = FieldPaths.Of(ownerAssetType, profile);
+                    if (activePaths.Count == 0)
                         continue;
 
-                    string path = fieldPath.Path;
-                    if (path.StartsWith(pathPrefix, StringComparison.Ordinal))
-                        present.Add(ExtractFirstSegment(path.AsSpan(pathPrefix.Length)));
+                    for (int j = 0; j < activePaths.Count; j++)
+                    {
+                        FieldPath fieldPath = activePaths[j];
+                        if (fieldPath.Surface is not (FieldSurface.Logical or FieldSurface.Physical))
+                            continue;
+
+                        string path = fieldPath.Path;
+                        if (path.StartsWith(pathPrefix, StringComparison.Ordinal))
+                            present.Add(ExtractFirstSegment(path.AsSpan(pathPrefix.Length)));
+                    }
                 }
             }
 
             if (present.Count == 0)
                 return EmptySet;
 
-            return ComputeDifference(nested.AllProperties, present);
+            if (allProps == null)
+                return ComputeDifference(matchedNested[0].AllProperties, present);
+
+            return ComputeDifference(allProps, present);
         }
 
         return EmptySet;
     }
 
-    private static FrozenSet<string> ComputeHiddenPhysicalProperties(Type ownerAssetType, FormatProfile profile)
+    private static FrozenSet<string> ComputeHiddenPhysicalProperties(Type ownerType, FormatProfile profile)
     {
         PolicyIndex index = Index.Value;
-        if (!index.AllPhysicalPropertiesByAsset.TryGetValue(ownerAssetType, out FrozenSet<string> allPhysical))
-            return EmptySet;
 
-        IReadOnlyList<FieldPath> activePaths = FieldPaths.Of(ownerAssetType, profile);
-        if (activePaths.Count == 0)
-            return EmptySet;
-
-        var present = new HashSet<string>(StringComparer.Ordinal);
-        for (int i = 0; i < activePaths.Count; i++)
+        if (typeof(Asset).IsAssignableFrom(ownerType))
         {
-            FieldPath fieldPath = activePaths[i];
-            if (fieldPath.Surface == FieldSurface.Physical &&
-                fieldPath.Path.StartsWith(PhysicalPrefix, StringComparison.Ordinal))
+            if (!index.AllPhysicalPropertiesByAsset.TryGetValue(ownerType, out FrozenSet<string> allPhysical))
+                return EmptySet;
+
+            IReadOnlyList<FieldPath> activePaths = FieldPaths.Of(ownerType, profile);
+            if (activePaths.Count == 0)
+                return EmptySet;
+
+            var present = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < activePaths.Count; i++)
             {
-                present.Add(ExtractFirstSegment(fieldPath.Path.AsSpan(PhysicalPrefix.Length)));
+                FieldPath fieldPath = activePaths[i];
+                if (fieldPath.Surface == FieldSurface.Physical &&
+                    fieldPath.Path.StartsWith(PhysicalPrefix, StringComparison.Ordinal))
+                {
+                    present.Add(ExtractFirstSegment(fieldPath.Path.AsSpan(PhysicalPrefix.Length)));
+                }
+            }
+
+            if (present.Count == 0)
+                return EmptySet;
+
+            return ComputeDifference(allPhysical, present);
+        }
+
+        List<NestedTypeMetadata> matchedNested = FindNestedTypeMetadataChain(index, ownerType);
+        if (matchedNested != null)
+        {
+            var present = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string> allPhysicalCombined = null;
+            FrozenSet<string> singleAllPhysical = null;
+            int physicalMetadataCount = 0;
+
+            for (int m = 0; m < matchedNested.Count; m++)
+            {
+                NestedTypeMetadata nested = matchedNested[m];
+                if (nested.AllPhysicalProperties.Count == 0)
+                    continue;
+
+                physicalMetadataCount++;
+                if (physicalMetadataCount == 1)
+                {
+                    singleAllPhysical = nested.AllPhysicalProperties;
+                }
+                else
+                {
+                    allPhysicalCombined ??= new HashSet<string>(singleAllPhysical, StringComparer.Ordinal);
+                    allPhysicalCombined.UnionWith(nested.AllPhysicalProperties);
+                }
+
+                (Type OwnerAssetType, string PathPrefix)[] owners = nested.Owners;
+                for (int i = 0; i < owners.Length; i++)
+                {
+                    (Type ownerAssetType, string pathPrefix) = owners[i];
+                    IReadOnlyList<FieldPath> activePaths = FieldPaths.Of(ownerAssetType, profile);
+                    if (activePaths.Count == 0)
+                        continue;
+
+                    for (int j = 0; j < activePaths.Count; j++)
+                    {
+                        FieldPath fieldPath = activePaths[j];
+                        if (fieldPath.Surface != FieldSurface.Physical)
+                            continue;
+
+                        string path = fieldPath.Path;
+                        if (!path.StartsWith(pathPrefix, StringComparison.Ordinal))
+                            continue;
+
+                        ReadOnlySpan<char> remainder = path.AsSpan(pathPrefix.Length);
+                        if (remainder.StartsWith(PhysicalPrefix, StringComparison.Ordinal))
+                            present.Add(ExtractFirstSegment(remainder[PhysicalPrefix.Length..]));
+                    }
+                }
+            }
+
+            if (physicalMetadataCount == 0 || present.Count == 0)
+                return EmptySet;
+
+            if (allPhysicalCombined == null)
+                return ComputeDifference(singleAllPhysical, present);
+
+            return ComputeDifference(allPhysicalCombined, present);
+        }
+
+        return EmptySet;
+    }
+
+    private static bool ComputeNeedsProfileContext(Type ownerType, FormatProfile profile)
+    {
+        if (HidesAnyProperty(ownerType, profile) || HidesAnyPhysicalProperty(ownerType, profile))
+            return true;
+
+        PolicyIndex index = Index.Value;
+        var visited = new HashSet<Type> { ownerType };
+        var queue = new Queue<Type>();
+        EnqueueReachableChildren(index, ownerType, visited, queue);
+
+        while (queue.Count > 0)
+        {
+            Type current = queue.Dequeue();
+            if (HidesAnyProperty(current, profile) || HidesAnyPhysicalProperty(current, profile))
+                return true;
+
+            EnqueueReachableChildren(index, current, visited, queue);
+        }
+
+        return false;
+    }
+
+    private static void EnqueueReachableChildren(
+        PolicyIndex index,
+        Type type,
+        HashSet<Type> visited,
+        Queue<Type> queue)
+    {
+        for (Type current = type; current != null && current != typeof(object) && current != typeof(ValueType); current = current.BaseType)
+        {
+            if (index.ChildNestedTypes.TryGetValue(current, out Type[] children))
+            {
+                for (int i = 0; i < children.Length; i++)
+                {
+                    Type child = children[i];
+                    if (visited.Add(child))
+                        queue.Enqueue(child);
+                }
+            }
+
+            if (typeof(Asset).IsAssignableFrom(current))
+                break;
+        }
+    }
+
+    private static List<NestedTypeMetadata> FindNestedTypeMetadataChain(PolicyIndex index, Type ownerType)
+    {
+        List<NestedTypeMetadata> result = null;
+        for (Type current = ownerType; IsTrackableNestedType(current); current = current.BaseType)
+        {
+            if (index.NestedTypes.TryGetValue(current, out NestedTypeMetadata metadata))
+            {
+                result ??= new List<NestedTypeMetadata>(2);
+                result.Add(metadata);
             }
         }
 
-        if (present.Count == 0)
-            return EmptySet;
-
-        return ComputeDifference(allPhysical, present);
+        return result;
     }
 
-    private static FrozenSet<string> ComputeDifference(FrozenSet<string> allProperties, HashSet<string> presentProperties)
+    private static FrozenSet<string> ComputeDifference(IEnumerable<string> allProperties, HashSet<string> presentProperties)
     {
         List<string> hidden = null;
         foreach (string propertyName in allProperties)
@@ -269,6 +431,8 @@ internal static class FormatProfileFieldPolicy
         var physicalByAsset = new Dictionary<Type, HashSet<string>>();
         var nestedOwnersByType = new Dictionary<Type, HashSet<(Type OwnerAssetType, string PathPrefix)>>();
         var nestedPropsByType = new Dictionary<Type, HashSet<string>>();
+        var nestedPhysicalPropsByType = new Dictionary<Type, HashSet<string>>();
+        var childNestedTypesByOwner = new Dictionary<Type, HashSet<Type>>();
 
         foreach (FormatProfile profile in canonicalProfiles)
         {
@@ -299,10 +463,10 @@ internal static class FormatProfileFieldPolicy
                     {
                         logicalSet.Add(ExtractFirstSegment(fieldPath.Path));
                     }
-                    else if (fieldPath.Surface == FieldSurface.Physical &&
-                             fieldPath.Path.StartsWith(PhysicalPrefix, StringComparison.Ordinal))
+                    else if (fieldPath.Surface == FieldSurface.Physical)
                     {
-                        physicalSet.Add(ExtractFirstSegment(fieldPath.Path.AsSpan(PhysicalPrefix.Length)));
+                        if (fieldPath.Path.StartsWith(PhysicalPrefix, StringComparison.Ordinal))
+                            physicalSet.Add(ExtractFirstSegment(fieldPath.Path.AsSpan(PhysicalPrefix.Length)));
                     }
                     else
                     {
@@ -314,8 +478,11 @@ internal static class FormatProfileFieldPolicy
                         IndexNestedSegments(
                             assetClass,
                             fieldPath.Path,
+                            fieldPath.Surface,
                             nestedOwnersByType,
-                            nestedPropsByType);
+                            nestedPropsByType,
+                            nestedPhysicalPropsByType,
+                            childNestedTypesByOwner);
                     }
                 }
             }
@@ -335,34 +502,62 @@ internal static class FormatProfileFieldPolicy
                 frozenPhysical[kvp.Key] = kvp.Value.ToFrozenSet(StringComparer.Ordinal);
         }
 
-        var frozenNested = new Dictionary<Type, NestedTypeMetadata>(nestedPropsByType.Count);
-        foreach (KeyValuePair<Type, HashSet<string>> kvp in nestedPropsByType)
+        var frozenNested = new Dictionary<Type, NestedTypeMetadata>(nestedOwnersByType.Count);
+        foreach (KeyValuePair<Type, HashSet<(Type OwnerAssetType, string PathPrefix)>> kvp in nestedOwnersByType)
         {
-            if (kvp.Value.Count == 0 || !nestedOwnersByType.TryGetValue(kvp.Key, out var owners) || owners.Count == 0)
+            Type nestedType = kvp.Key;
+            HashSet<(Type OwnerAssetType, string PathPrefix)> owners = kvp.Value;
+            if (owners.Count == 0)
+                continue;
+
+            FrozenSet<string> logicalProps = nestedPropsByType.TryGetValue(nestedType, out HashSet<string> props) && props.Count > 0
+                ? props.ToFrozenSet(StringComparer.Ordinal)
+                : EmptySet;
+            FrozenSet<string> physicalProps = nestedPhysicalPropsByType.TryGetValue(nestedType, out HashSet<string> physProps) && physProps.Count > 0
+                ? physProps.ToFrozenSet(StringComparer.Ordinal)
+                : EmptySet;
+
+            if (logicalProps.Count == 0 && physicalProps.Count == 0)
                 continue;
 
             var ownerArray = new (Type OwnerAssetType, string PathPrefix)[owners.Count];
             owners.CopyTo(ownerArray);
-            frozenNested[kvp.Key] = new NestedTypeMetadata(ownerArray, kvp.Value.ToFrozenSet(StringComparer.Ordinal));
+            frozenNested[nestedType] = new NestedTypeMetadata(ownerArray, logicalProps, physicalProps);
+        }
+
+        var frozenChildren = new Dictionary<Type, Type[]>(childNestedTypesByOwner.Count);
+        foreach (KeyValuePair<Type, HashSet<Type>> kvp in childNestedTypesByOwner)
+        {
+            if (kvp.Value.Count == 0)
+                continue;
+
+            var childArray = new Type[kvp.Value.Count];
+            kvp.Value.CopyTo(childArray);
+            frozenChildren[kvp.Key] = childArray;
         }
 
         return new PolicyIndex(
             frozenLogical.ToFrozenDictionary(),
             frozenPhysical.ToFrozenDictionary(),
-            frozenNested.ToFrozenDictionary());
+            frozenNested.ToFrozenDictionary(),
+            frozenChildren.ToFrozenDictionary());
     }
 
     private static void IndexNestedSegments(
         Type assetClass,
         string path,
+        FieldSurface surface,
         Dictionary<Type, HashSet<(Type OwnerAssetType, string PathPrefix)>> nestedOwnersByType,
-        Dictionary<Type, HashSet<string>> nestedPropsByType)
+        Dictionary<Type, HashSet<string>> nestedPropsByType,
+        Dictionary<Type, HashSet<string>> nestedPhysicalPropsByType,
+        Dictionary<Type, HashSet<Type>> childNestedTypesByOwner)
     {
         string[] segments = path.Split('.');
         if (segments.Length < 2)
             return;
 
         Type currentType = assetClass;
+        Type previousTrackableType = assetClass;
         string prefix = string.Empty;
 
         for (int i = 0; i < segments.Length - 1; i++)
@@ -387,7 +582,18 @@ internal static class FormatProfileFieldPolicy
 
             if (IsTrackableNestedType(currentType))
             {
-                string memberName = StripIndexerSuffix(segments[i + 1]);
+                if (previousTrackableType != null && previousTrackableType != currentType)
+                {
+                    if (!childNestedTypesByOwner.TryGetValue(previousTrackableType, out HashSet<Type> children))
+                    {
+                        children = new HashSet<Type>();
+                        childNestedTypesByOwner[previousTrackableType] = children;
+                    }
+                    children.Add(currentType);
+                }
+
+                previousTrackableType = currentType;
+
                 if (!nestedOwnersByType.TryGetValue(currentType, out var owners))
                 {
                     owners = new HashSet<(Type OwnerAssetType, string PathPrefix)>();
@@ -395,19 +601,35 @@ internal static class FormatProfileFieldPolicy
                 }
                 owners.Add((assetClass, prefix));
 
-                if (!nestedPropsByType.TryGetValue(currentType, out var members))
+                string nextSegment = StripIndexerSuffix(segments[i + 1]);
+                if (surface == FieldSurface.Physical &&
+                    string.Equals(nextSegment, nameof(Asset.Physical), StringComparison.Ordinal) &&
+                    i + 2 < segments.Length)
                 {
-                    members = new HashSet<string>(StringComparer.Ordinal);
-                    nestedPropsByType[currentType] = members;
+                    string physicalMemberName = StripIndexerSuffix(segments[i + 2]);
+                    if (!nestedPhysicalPropsByType.TryGetValue(currentType, out var physMembers))
+                    {
+                        physMembers = new HashSet<string>(StringComparer.Ordinal);
+                        nestedPhysicalPropsByType[currentType] = physMembers;
+                    }
+                    physMembers.Add(physicalMemberName);
                 }
-                members.Add(memberName);
+                else
+                {
+                    if (!nestedPropsByType.TryGetValue(currentType, out var members))
+                    {
+                        members = new HashSet<string>(StringComparer.Ordinal);
+                        nestedPropsByType[currentType] = members;
+                    }
+                    members.Add(nextSegment);
+                }
             }
         }
     }
 
     private static bool IsTrackableNestedType(Type type)
     {
-        if (type == null || type.IsInterface || type.IsPrimitive || type.IsEnum || type == typeof(string))
+        if (type == null || type == typeof(object) || type == typeof(ValueType) || type.IsInterface || type.IsPrimitive || type.IsEnum || type == typeof(string))
             return false;
 
         return !typeof(Asset).IsAssignableFrom(type);

@@ -977,6 +977,385 @@ public sealed class FormatProfileFieldPolicyTests
             PropertyDescriptorCollection props = converter.GetProperties(multi50HiddenContext, physicalValue, browsable);
             Assert.Null(props[nameof(Physical.IEntity.SurfaceId)]);
         });
+
+        FormatProfile dupOffProfile = IncrediblesProfile with { EntityHasExtendedFields = false };
+        FormatProfile dupOnProfile = IncrediblesProfile with { EntityHasExtendedFields = true };
+        var duplicator = new DuplicatorAsset();
+        DynamicTypeDescriptor dupOffDescriptor = DynamicTypeDescriptor.Create(duplicator, dupOffProfile);
+        PropertyDescriptor templateProp = ((ICustomTypeDescriptor)dupOffDescriptor).GetProperties()[nameof(DuplicatorAsset.Template)]!;
+        var expandableConverter = new EvilHopExpandableObjectConverter();
+        var templateContext = new TestTypeDescriptorContext(dupOffDescriptor, templateProp);
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            Assert.True(FormatProfileFieldPolicy.NeedsProfileContext(typeof(AnimationTableAsset.State), BaseProfile));
+            Assert.False(FormatProfileFieldPolicy.NeedsProfileContext(typeof(PipeInfoTableAsset.Entry), IncrediblesProfile));
+            Assert.True(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(DuplicatorAsset.Villain), dupOffProfile));
+            Assert.False(FormatProfileFieldPolicy.HidesAnyPhysicalProperty(typeof(DuplicatorAsset.Villain), dupOnProfile));
+        });
+
+        AllocationAssert.ZeroBytes(() =>
+        {
+            PropertyDescriptorCollection props = expandableConverter.GetProperties(templateContext, duplicator.Template, browsable);
+            Assert.Null(props[nameof(DuplicatorAsset.Villain.ColorMultiplier)]);
+            Assert.NotNull(props[nameof(DuplicatorAsset.Villain.Physical)]);
+        });
+    }
+
+    [Fact]
+    public void EvilHopExpandableObjectConverter_InlineAndPolymorphicNestedTypes_HideProfileAbsentFieldsAcrossAllCanonicalProfiles()
+    {
+        // Arrange
+        AssetMetadataRegistration.EnsureRegistered();
+        var canonicalProfiles = new List<FormatProfile>();
+        foreach (GameVersion game in Enum.GetValues<GameVersion>())
+        {
+            foreach (Platform platform in Enum.GetValues<Platform>())
+            {
+                try
+                {
+                    canonicalProfiles.Add(Serializer.Create(game, platform).Profile);
+                }
+                catch (NotSupportedException)
+                {
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+        }
+
+        Assert.Equal(18, canonicalProfiles.Count);
+
+        // Verify all 9 EvilHopPolymorphicSubtypeConverter<TBase> subclasses inherit EvilHopExpandableObjectConverter.GetProperties
+        Type[] polymorphicConverterTypes =
+        [
+            typeof(EvilHopParticleAttachDataConverter),
+            typeof(EvilHopParticleMotionDataConverter),
+            typeof(EvilHopParticleVolumeDataConverter),
+            typeof(EvilHopParticleSystemSettingsConverter),
+            typeof(EvilHopPlatformMotionConverter),
+            typeof(EvilHopParticleEmitterShapeConverter),
+            typeof(EvilHopVolumeBoundConverter),
+            typeof(EvilHopLaserBeamColorAnimationConverter),
+            typeof(EvilHopAnimationTableEffectDataConverter),
+        ];
+
+        foreach (Type converterType in polymorphicConverterTypes)
+        {
+            Assert.True(typeof(EvilHopExpandableObjectConverter).IsAssignableFrom(converterType));
+            MethodInfo getPropsMethod = converterType.GetMethod(
+                nameof(TypeConverter.GetProperties),
+                [typeof(ITypeDescriptorContext), typeof(object), typeof(Attribute[])]);
+            Assert.NotNull(getPropsMethod);
+            Assert.Equal(typeof(EvilHopExpandableObjectConverter), getPropsMethod.DeclaringType);
+        }
+
+        // Verify the 4 inline-expandable nested types across all 18 canonical profiles
+        foreach (FormatProfile profile in canonicalProfiles)
+        {
+            // 1. PlatformAsset.Motion (polymorphic: Breakaway, Mechanism, Pendulum)
+            if (FieldPaths.Of(typeof(PlatformAsset), profile).Count > 0)
+            {
+                var platform = new PlatformAsset { Motion = new PlatformMotion.Breakaway() };
+                PropertyDescriptorCollection breakawayProps = ExpandNestedProperty(platform, nameof(PlatformAsset.Motion), profile);
+                bool hasCollisionOffTime = HasFieldPath(typeof(PlatformAsset), profile, "Motion.CollisionOffTime");
+                Assert.Equal(hasCollisionOffTime, breakawayProps[nameof(PlatformMotion.Breakaway.CollisionOffTime)] != null);
+                Assert.NotNull(breakawayProps[nameof(PlatformMotion.Breakaway.BreakDelay)]);
+
+                platform.Motion = new EntityMotion.Mechanism();
+                PropertyDescriptorCollection mechProps = ExpandNestedProperty(platform, nameof(PlatformAsset.Motion), profile);
+                bool hasScaleAmount = HasFieldPath(typeof(PlatformAsset), profile, "Motion.ScaleAmount");
+                Assert.Equal(hasScaleAmount, mechProps[nameof(EntityMotion.Mechanism.ScaleAmount)] != null);
+                Assert.Equal(hasScaleAmount, mechProps[nameof(EntityMotion.Mechanism.ScaleAxis)] != null);
+                Assert.Equal(hasScaleAmount, mechProps[nameof(EntityMotion.Mechanism.ScaleDuration)] != null);
+                Assert.NotNull(mechProps[nameof(EntityMotion.Mechanism.SlideDistance)]);
+
+                platform.Motion = new PlatformMotion.TeeterTotter();
+                PropertyDescriptorCollection teeterProps = ExpandNestedProperty(platform, nameof(PlatformAsset.Motion), profile);
+                bool hasCreakSound = HasFieldPath(typeof(PlatformAsset), profile, "Motion.CreakSoundGroupId");
+                Assert.Equal(hasCreakSound, teeterProps[nameof(PlatformMotion.TeeterTotter.CreakSoundGroupId)] != null);
+                Assert.Equal(hasCreakSound, teeterProps[nameof(PlatformMotion.TeeterTotter.EndSoundGroupId)] != null);
+                Assert.NotNull(teeterProps[nameof(PlatformMotion.TeeterTotter.MaxTilt)]);
+            }
+
+            // 2. ButtonAsset.Motion (non-polymorphic inline nested EntityMotion.Mechanism)
+            if (FieldPaths.Of(typeof(ButtonAsset), profile).Count > 0)
+            {
+                var button = new ButtonAsset();
+                PropertyDescriptorCollection btnMotionProps = ExpandNestedProperty(button, nameof(ButtonAsset.Motion), profile);
+                bool hasScaleAmount = HasFieldPath(typeof(ButtonAsset), profile, "Motion.ScaleAmount");
+                Assert.Equal(hasScaleAmount, btnMotionProps[nameof(EntityMotion.Mechanism.ScaleAmount)] != null);
+                Assert.Equal(hasScaleAmount, btnMotionProps[nameof(EntityMotion.Mechanism.ScaleAxis)] != null);
+                Assert.Equal(hasScaleAmount, btnMotionProps[nameof(EntityMotion.Mechanism.ScaleDuration)] != null);
+                Assert.NotNull(btnMotionProps[nameof(EntityMotion.Mechanism.SlideDistance)]);
+            }
+
+            // 3. EffectParticleGeneratorDynamicAsset.Volume (polymorphic VolumeData)
+            if (FieldPaths.Of(typeof(EffectParticleGeneratorDynamicAsset), profile).Count > 0)
+            {
+                var generator = new EffectParticleGeneratorDynamicAsset
+                {
+                    Volume = new EffectParticleGeneratorDynamicAsset.VolumeData.Circle()
+                };
+                PropertyDescriptorCollection volProps = ExpandNestedProperty(generator, nameof(EffectParticleGeneratorDynamicAsset.Volume), profile);
+                bool hasHeight = HasFieldPath(typeof(EffectParticleGeneratorDynamicAsset), profile, "Volume.Height");
+                Assert.Equal(hasHeight, volProps[nameof(EffectParticleGeneratorDynamicAsset.VolumeData.Circle.Height)] != null);
+                Assert.NotNull(volProps[nameof(EffectParticleGeneratorDynamicAsset.VolumeData.Circle.Radius)]);
+            }
+
+            // 4. ParticleEmitterAsset.Shape (polymorphic ParticleEmitterShape)
+            if (FieldPaths.Of(typeof(ParticleEmitterAsset), profile).Count > 0)
+            {
+                var emitter = new ParticleEmitterAsset
+                {
+                    Shape = new ParticleEmitterShape.Circle()
+                };
+                PropertyDescriptorCollection shapeProps = ExpandNestedProperty(emitter, nameof(ParticleEmitterAsset.Shape), profile);
+                bool hasDirection = HasFieldPath(typeof(ParticleEmitterAsset), profile, "Shape.Direction");
+                Assert.Equal(hasDirection, shapeProps[nameof(ParticleEmitterShape.Circle.Direction)] != null);
+                Assert.NotNull(shapeProps[nameof(ParticleEmitterShape.Circle.Radius)]);
+            }
+        }
+    }
+
+    [Fact]
+    public void DuplicatorAsset_TemplatePhysical_HidesExtendedFieldsWhenDisabledAndShowsWhenEnabled()
+    {
+        // Arrange
+        AssetMetadataRegistration.EnsureRegistered();
+        FormatProfile offProfile = IncrediblesProfile with { EntityHasExtendedFields = false };
+        FormatProfile onProfile = IncrediblesProfile with { EntityHasExtendedFields = true };
+
+        var duplicator = new DuplicatorAsset();
+
+        // Act: Level 1 (DuplicatorAsset.Template) -> Level 2 (DuplicatorAsset.Template.Physical)
+        PropertyDescriptorCollection templateOffProps = ExpandNestedProperty(duplicator, nameof(DuplicatorAsset.Template), offProfile);
+        PropertyDescriptorCollection templateOnProps = ExpandNestedProperty(duplicator, nameof(DuplicatorAsset.Template), onProfile);
+
+        PropertyDescriptor physOffProp = templateOffProps[nameof(DuplicatorAsset.Villain.Physical)];
+        PropertyDescriptor physOnProp = templateOnProps[nameof(DuplicatorAsset.Villain.Physical)];
+        Assert.NotNull(physOffProp);
+        Assert.NotNull(physOnProp);
+
+        var physConverter = Assert.IsType<EvilHopPhysicalTypeConverter>(physOffProp.Converter);
+        PropertyDescriptorCollection physOffSubProps = physConverter.GetProperties(
+            new TestTypeDescriptorContext(duplicator.Template, physOffProp),
+            duplicator.Template.Physical,
+            [BrowsableAttribute.Yes]);
+        PropertyDescriptorCollection physOnSubProps = physConverter.GetProperties(
+            new TestTypeDescriptorContext(duplicator.Template, physOnProp),
+            duplicator.Template.Physical,
+            [BrowsableAttribute.Yes]);
+
+        // Assert: EntityHasExtendedFields = false hides AnimListId, SeeThroughSpeed, SurfaceId and keeps CollisionFlags, ModelId, PFlags, Subtype
+        Assert.Null(templateOffProps[nameof(DuplicatorAsset.Villain.ColorMultiplier)]);
+        Assert.NotNull(templateOnProps[nameof(DuplicatorAsset.Villain.ColorMultiplier)]);
+
+        Assert.Null(physOffSubProps[nameof(Physical.IEntity.AnimListId)]);
+        Assert.Null(physOffSubProps[nameof(Physical.IEntity.SeeThroughSpeed)]);
+        Assert.Null(physOffSubProps[nameof(Physical.IEntity.SurfaceId)]);
+        Assert.NotNull(physOffSubProps[nameof(Physical.IEntity.CollisionFlags)]);
+        Assert.NotNull(physOffSubProps[nameof(Physical.IEntity.ModelId)]);
+        Assert.NotNull(physOffSubProps[nameof(Physical.IEntity.PFlags)]);
+        Assert.NotNull(physOffSubProps[nameof(Physical.IEntity.Subtype)]);
+
+        Assert.NotNull(physOnSubProps[nameof(Physical.IEntity.AnimListId)]);
+        Assert.NotNull(physOnSubProps[nameof(Physical.IEntity.SeeThroughSpeed)]);
+        Assert.NotNull(physOnSubProps[nameof(Physical.IEntity.SurfaceId)]);
+        Assert.Equal(7, physOnSubProps.Count);
+        Assert.Equal(4, physOffSubProps.Count);
+    }
+
+    [Fact]
+    public void AnimationTableAsset_StateToEffectsToData_PropagatesProfileAndHidesAbsentFieldsInBFBB()
+    {
+        // Arrange
+        AssetMetadataRegistration.EnsureRegistered();
+        var state = new AnimationTableAsset.State();
+        var effect = new AnimationTableAsset.Effect
+        {
+            Data = new AnimationTableAsset.EffectData.SoundGroup()
+        };
+        state.Effects.Add(effect);
+
+        // Act & Assert 1: State has zero hidden top-level fields in BFBB, but NeedsProfileContext is true so WrapItemIfNeeded wraps it
+        Assert.False(FormatProfileFieldPolicy.HidesAnyProperty(typeof(AnimationTableAsset.State), BaseProfile));
+        Assert.True(FormatProfileFieldPolicy.NeedsProfileContext(typeof(AnimationTableAsset.State), BaseProfile));
+
+        object wrappedState = CollectionEditorCoordinator.WrapItemIfNeeded(state, isGenericAssetData: false, BaseProfile);
+        var stateDescriptor = Assert.IsType<DynamicTypeDescriptor>(wrappedState);
+        Assert.Same(BaseProfile, stateDescriptor.FormatProfile);
+
+        // Act & Assert 2: CollectionEditorContextResolver resolves BFBB for State.Effects
+        PropertyDescriptor effectsProp = ((ICustomTypeDescriptor)stateDescriptor).GetProperties()[nameof(AnimationTableAsset.State.Effects)];
+        Assert.NotNull(effectsProp);
+        FormatProfile resolvedForEffects = IndustrialPark.Assets.CollectionEditorContextResolver.ResolveFormatProfile(stateDescriptor, effectsProp);
+        Assert.Same(BaseProfile, resolvedForEffects);
+
+        // Also verify fallback resolution from FormatProfilePropertyDescriptor when instance is unwrapped
+        var wrappedEffectsProp = new FormatProfilePropertyDescriptor(effectsProp, BaseProfile);
+        Assert.Same(BaseProfile, IndustrialPark.Assets.CollectionEditorContextResolver.ResolveFormatProfile(state, wrappedEffectsProp));
+
+        // Act & Assert 3: Wrapping Effect with resolved BFBB profile hides Probability
+        object wrappedEffect = CollectionEditorCoordinator.WrapItemIfNeeded(effect, isGenericAssetData: false, resolvedForEffects);
+        var effectDescriptor = Assert.IsType<DynamicTypeDescriptor>(wrappedEffect);
+        PropertyDescriptorCollection effectProps = ((ICustomTypeDescriptor)effectDescriptor).GetProperties();
+        Assert.Null(effectProps[nameof(AnimationTableAsset.Effect.Probability)]);
+        Assert.NotNull(effectProps[nameof(AnimationTableAsset.Effect.Data)]);
+
+        // Act & Assert 4: Expanding Effect.Data under BFBB hides Count and SoundGroupId
+        PropertyDescriptor dataProp = effectProps[nameof(AnimationTableAsset.Effect.Data)]!;
+        var dataConverter = Assert.IsType<EvilHopAnimationTableEffectDataConverter>(dataProp.Converter);
+        PropertyDescriptorCollection bfbbSoundGroupProps = dataConverter.GetProperties(
+            new TestTypeDescriptorContext(effectDescriptor, dataProp),
+            effect.Data,
+            [BrowsableAttribute.Yes]);
+
+        Assert.Null(bfbbSoundGroupProps[nameof(AnimationTableAsset.EffectData.SoundGroup.Count)]);
+        Assert.Null(bfbbSoundGroupProps[nameof(AnimationTableAsset.EffectData.SoundGroup.SoundGroupId)]);
+
+        // Expanding EffectData.Sound under BFBB shows legacy sound fields, while Incredibles hides them
+        effect.Data = new AnimationTableAsset.EffectData.Sound();
+        PropertyDescriptorCollection bfbbSoundProps = dataConverter.GetProperties(
+            new TestTypeDescriptorContext(effectDescriptor, dataProp),
+            effect.Data,
+            [BrowsableAttribute.Yes]);
+        Assert.NotNull(bfbbSoundProps[nameof(AnimationTableAsset.EffectData.Sound.SoundId)]);
+        Assert.NotNull(bfbbSoundProps[nameof(AnimationTableAsset.EffectData.Sound.Volume)]);
+
+        var incEffectDescriptor = DynamicTypeDescriptor.Create(effect, IncrediblesProfile);
+        PropertyDescriptor incDataProp = ((ICustomTypeDescriptor)incEffectDescriptor).GetProperties()[nameof(AnimationTableAsset.Effect.Data)]!;
+        PropertyDescriptorCollection incSoundProps = dataConverter.GetProperties(
+            new TestTypeDescriptorContext(incEffectDescriptor, incDataProp),
+            effect.Data,
+            [BrowsableAttribute.Yes]);
+        Assert.Null(incSoundProps[nameof(AnimationTableAsset.EffectData.Sound.SoundId)]);
+        Assert.Null(incSoundProps[nameof(AnimationTableAsset.EffectData.Sound.Volume)]);
+    }
+
+    [Fact]
+    public void MultiSelect_NestedObjectsAndNestedPhysicalViews_HideUnionAcrossDifferingProfiles()
+    {
+        // Arrange
+        AssetMetadataRegistration.EnsureRegistered();
+
+        // 1. Nested inline object multi-select: PlatformAsset.Motion across BFBB (lacks ScaleAmount) and Incredibles (has ScaleAmount, lacks CreakSoundGroupId)
+        var platformBfbb = new PlatformAsset { Motion = new EntityMotion.Mechanism() };
+        var platformInc = new PlatformAsset { Motion = new EntityMotion.Mechanism() };
+        object[] mixedPlatforms =
+        [
+            DynamicTypeDescriptor.Create(platformBfbb, BaseProfile),
+            DynamicTypeDescriptor.Create(platformInc, IncrediblesProfile)
+        ];
+        PropertyDescriptor motionProp = TypeDescriptor.GetProperties(typeof(PlatformAsset))[nameof(PlatformAsset.Motion)]!;
+        var motionConverter = Assert.IsType<EvilHopPlatformMotionConverter>(motionProp.Converter);
+
+        PropertyDescriptorCollection mixedMotionProps = motionConverter.GetProperties(
+            new TestTypeDescriptorContext(mixedPlatforms, motionProp),
+            platformBfbb.Motion,
+            [BrowsableAttribute.Yes]);
+
+        Assert.Null(mixedMotionProps[nameof(EntityMotion.Mechanism.ScaleAmount)]);
+        Assert.Null(mixedMotionProps[nameof(EntityMotion.Mechanism.ScaleAxis)]);
+        Assert.Null(mixedMotionProps[nameof(EntityMotion.Mechanism.ScaleDuration)]);
+        Assert.NotNull(mixedMotionProps[nameof(EntityMotion.Mechanism.SlideDistance)]);
+
+        // 2. Multi-level nested .Physical multi-select: DuplicatorAsset.Template -> Physical across EntityHasExtendedFields=true and false
+        FormatProfile fullProfile = IncrediblesProfile with { EntityHasExtendedFields = true };
+        FormatProfile legacyProfile = IncrediblesProfile with { EntityHasExtendedFields = false };
+        var dupFull = new DuplicatorAsset();
+        var dupLegacy = new DuplicatorAsset();
+        object[] mixedDuplicators =
+        [
+            DynamicTypeDescriptor.Create(dupFull, fullProfile),
+            DynamicTypeDescriptor.Create(dupLegacy, legacyProfile)
+        ];
+
+        PropertyDescriptor templateProp = TypeDescriptor.GetProperties(typeof(DuplicatorAsset))[nameof(DuplicatorAsset.Template)]!;
+        var expandableConverter = Assert.IsType<EvilHopExpandableObjectConverter>(templateProp.Converter);
+
+        PropertyDescriptorCollection mixedTemplateProps = expandableConverter.GetProperties(
+            new TestTypeDescriptorContext(mixedDuplicators, templateProp),
+            dupFull.Template,
+            [BrowsableAttribute.Yes]);
+
+        Assert.Null(mixedTemplateProps[nameof(DuplicatorAsset.Villain.ColorMultiplier)]);
+        PropertyDescriptor mixedPhysProp = mixedTemplateProps[nameof(DuplicatorAsset.Villain.Physical)];
+        Assert.NotNull(mixedPhysProp);
+
+        var physConverter = Assert.IsType<EvilHopPhysicalTypeConverter>(mixedPhysProp.Converter);
+        object[] unwrappedTemplates = [dupFull.Template, dupLegacy.Template];
+        PropertyDescriptorCollection mixedPhysSubProps = physConverter.GetProperties(
+            new TestTypeDescriptorContext(unwrappedTemplates, mixedPhysProp),
+            dupFull.Template.Physical,
+            [BrowsableAttribute.Yes]);
+
+        Assert.Null(mixedPhysSubProps[nameof(Physical.IEntity.AnimListId)]);
+        Assert.Null(mixedPhysSubProps[nameof(Physical.IEntity.SeeThroughSpeed)]);
+        Assert.Null(mixedPhysSubProps[nameof(Physical.IEntity.SurfaceId)]);
+        Assert.NotNull(mixedPhysSubProps[nameof(Physical.IEntity.CollisionFlags)]);
+        Assert.NotNull(mixedPhysSubProps[nameof(Physical.IEntity.ModelId)]);
+    }
+
+    [Fact]
+    public void EvilHopExpandableObjectConverter_CreateInstance_PreservesValueTypeSupportWithWrappedDescriptors()
+    {
+        // Arrange
+        AssetMetadataRegistration.EnsureRegistered();
+        var entry = new PipeInfoTableAsset.Entry();
+        DynamicTypeDescriptor entryDescriptor = DynamicTypeDescriptor.Create(entry, BaseProfile);
+        PropertyDescriptor flagsProp = ((ICustomTypeDescriptor)entryDescriptor).GetProperties()[nameof(PipeInfoTableAsset.Entry.Flags)]!;
+        var converter = Assert.IsType<EvilHopExpandableObjectConverter>(flagsProp.Converter);
+
+        var context = new TestTypeDescriptorContext(entryDescriptor, flagsProp);
+        PropertyDescriptorCollection childProps = converter.GetProperties(context, entry.Flags, [BrowsableAttribute.Yes]);
+        Assert.NotEmpty(childProps);
+        Assert.True(converter.GetCreateInstanceSupported(context));
+
+        // Wrap the parent property descriptor in FormatProfilePropertyDescriptor to verify CreateInstance still resolves the value type
+        var wrappedFlagsProp = new FormatProfilePropertyDescriptor(flagsProp, BaseProfile);
+        var wrappedContext = new TestTypeDescriptorContext(entry, wrappedFlagsProp);
+        Assert.True(converter.GetCreateInstanceSupported(wrappedContext));
+
+        var values = new Dictionary<string, object>();
+        foreach (PropertyDescriptor child in childProps)
+            values[child.Name] = child.GetValue(entry.Flags);
+
+        // Act
+        object created = converter.CreateInstance(wrappedContext, values);
+
+        // Assert
+        Assert.NotNull(created);
+        Assert.Equal(flagsProp.PropertyType, created.GetType());
+    }
+
+    private static PropertyDescriptorCollection ExpandNestedProperty(object owner, string propertyName, FormatProfile profile)
+    {
+        DynamicTypeDescriptor descriptor = DynamicTypeDescriptor.Create(owner, profile);
+        PropertyDescriptor prop = ((ICustomTypeDescriptor)descriptor).GetProperties()[propertyName];
+        Assert.NotNull(prop);
+        object nestedValue = prop.GetValue(owner);
+        Assert.NotNull(nestedValue);
+        return prop.Converter.GetProperties(
+            new TestTypeDescriptorContext(descriptor, prop),
+            nestedValue,
+            [BrowsableAttribute.Yes]);
+    }
+
+    private static bool HasFieldPath(Type assetType, FormatProfile profile, string expectedPath)
+    {
+        IReadOnlyList<FieldPath> paths = FieldPaths.Of(assetType, profile);
+        for (int i = 0; i < paths.Count; i++)
+        {
+            if (paths[i].Surface == FieldSurface.Logical &&
+                string.Equals(paths[i].Path, expectedPath, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private sealed class FilteredCacheInvalidationMarker
