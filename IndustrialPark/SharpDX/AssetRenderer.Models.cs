@@ -84,12 +84,7 @@ public partial class AssetRenderer
 
     private void RecalculateModelDependentAdapters(uint modelId, uint aliasId)
     {
-        IAssetRenderAdapter[] matched;
-        int matchedCount;
-
-        lock (renderAdapters)
-            matchedCount = modelIndex.RentDependentAdapters(modelId, aliasId, renderAdapters, out matched);
-
+        int matchedCount = renderRegistry.RentDependentAdapters(modelId, aliasId, out var matched);
         if (matchedCount == 0)
             return;
 
@@ -155,7 +150,7 @@ public partial class AssetRenderer
     internal void ResetModelBlendModes(IEnumerable<uint> assetIDs) =>
         modelRegistry.ResetModelBlendModes(assetIDs);
 
-    private sealed class DirectRenderableBridge : IAssetRenderAdapter, IAssetPickAdapter, IModelDependentRenderAdapter
+    private sealed class DirectRenderableBridge : IAssetRenderAdapter, IAssetPickAdapter, IModelDependentRenderAdapter, ITrackedGpuResourceOwner
     {
         private readonly IRenderableAsset renderable;
         private readonly IClickableAsset clickable;
@@ -209,6 +204,18 @@ public partial class AssetRenderer
 
             if (modelId != 0)
                 modelIds.Add(modelId);
+        }
+
+        void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry)
+        {
+            if (renderable is ITrackedGpuResourceOwner trackedOwner)
+                trackedOwner.TrackCurrentGpuResourceIfUnset(fallbackRegistry);
+        }
+
+        void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources()
+        {
+            if (renderable is ITrackedGpuResourceOwner trackedOwner)
+                trackedOwner.ReleaseOwnedGpuResources();
         }
     }
 
