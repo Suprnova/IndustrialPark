@@ -213,12 +213,26 @@ internal sealed class EvilHopLkitSceneDescriptor : ISceneDescriptor
         if (lkit?.Lights == null || lkit.Lights.Count == 0)
             return new SceneLightKitState(assetId, Array.Empty<SceneLightEntry>());
 
-        var entries = new SceneLightEntry[lkit.Lights.Count];
+        int validCount = 0;
+        for (int i = 0; i < lkit.Lights.Count; i++)
+        {
+            if (lkit.Lights[i] != null)
+                validCount++;
+        }
+
+        if (validCount == 0)
+            return new SceneLightKitState(assetId, Array.Empty<SceneLightEntry>());
+
+        var entries = new SceneLightEntry[validCount];
+        int index = 0;
         for (int i = 0; i < lkit.Lights.Count; i++)
         {
             LightKitAsset.Light light = lkit.Lights[i];
+            if (light == null)
+                continue;
+
             int type = light.Type == LightKitAsset.Light.Shape.Directional ? 2 : 1;
-            entries[i] = new SceneLightEntry(
+            entries[index++] = new SceneLightEntry(
                 type,
                 light.Color.R,
                 light.Color.G,

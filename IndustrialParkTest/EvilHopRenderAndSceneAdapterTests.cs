@@ -738,6 +738,179 @@ public class EvilHopRenderAndSceneAdapterTests
     }
 
     [Fact]
+    public void EvilHopLkitSceneDescriptor_CreateState_NullEmptyAndAllNullLights_ReturnEmptyEntries()
+    {
+        const uint assetId = 0x30000010u;
+
+        // Null LightKitAsset
+        SceneLightKitState nullAssetState = EvilHopLkitSceneDescriptor.CreateState(assetId, null);
+        Assert.Equal(assetId, nullAssetState.AssetID);
+        Assert.Empty(nullAssetState.Lights);
+
+        // Null Lights collection (e.g., uninitialized / malformed asset)
+        var nullLightsAsset = (LightKitAsset)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(LightKitAsset));
+        Assert.Null(nullLightsAsset.Lights);
+        SceneLightKitState nullLightsState = EvilHopLkitSceneDescriptor.CreateState(assetId, nullLightsAsset);
+        Assert.Equal(assetId, nullLightsState.AssetID);
+        Assert.Empty(nullLightsState.Lights);
+
+        // Empty Lights collection
+        var emptyLightsAsset = new LightKitAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "EMPTY_LIGHTS_LKIT"
+        };
+        SceneLightKitState emptyLightsState = EvilHopLkitSceneDescriptor.CreateState(assetId, emptyLightsAsset);
+        Assert.Equal(assetId, emptyLightsState.AssetID);
+        Assert.Empty(emptyLightsState.Lights);
+
+        // All-null Lights collection
+        var allNullAsset = new LightKitAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "ALL_NULL_LIGHTS_LKIT"
+        };
+        allNullAsset.Lights.Add(null);
+        allNullAsset.Lights.Add(null);
+        allNullAsset.Lights.Add(null);
+
+        SceneLightKitState allNullState = EvilHopLkitSceneDescriptor.CreateState(assetId, allNullAsset);
+        Assert.Equal(assetId, allNullState.AssetID);
+        Assert.Empty(allNullState.Lights);
+        // Source collection must not be mutated
+        Assert.Equal(3, allNullAsset.Lights.Count);
+        Assert.All(allNullAsset.Lights, light => Assert.Null(light));
+
+        FrameLightingData lighting = FrameLightingData.Create(null, fogDontRender: true, allNullState, lightKitDontRender: false);
+        Assert.True(lighting.HasSceneLightKit);
+        Assert.True(lighting.LightingAllowed);
+        Assert.Equal(0, lighting.DirectionalLightCount);
+        Assert.Equal(new Vector4(0f, 0f, 0f, 1f), lighting.AmbientColor);
+    }
+
+    [Fact]
+    public void EvilHopLkitSceneDescriptor_CreateState_MixedNullLights_CompactsOrderWithoutMutatingAndMatchesCleanFrameLighting()
+    {
+        const uint assetId = 0x30000011u;
+
+        var ambientLight = new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Ambient,
+            Color = new Rgba(0.25f, 0.5f, 0.75f, 1f),
+            At = System.Numerics.Vector3.Zero
+        };
+        var dirLight1 = new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Directional,
+            Color = new Rgba(2.0f, 1.0f, 0.5f, 1f),
+            At = new System.Numerics.Vector3(3f, 4f, 0f)
+        };
+        var dirLight2 = new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Directional,
+            Color = new Rgba(0.2f, 0.4f, 0.6f, 0.8f),
+            At = new System.Numerics.Vector3(0f, -1f, 0f)
+        };
+
+        var mixedLkit = new LightKitAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "MIXED_NULL_LKIT"
+        };
+        mixedLkit.Lights.Add(null);         // start
+        mixedLkit.Lights.Add(ambientLight);
+        mixedLkit.Lights.Add(null);         // middle
+        mixedLkit.Lights.Add(dirLight1);
+        mixedLkit.Lights.Add(null);         // middle
+        mixedLkit.Lights.Add(dirLight2);
+        mixedLkit.Lights.Add(null);         // end
+
+        var cleanLkit = new LightKitAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "CLEAN_LKIT"
+        };
+        cleanLkit.Lights.Add(ambientLight);
+        cleanLkit.Lights.Add(dirLight1);
+        cleanLkit.Lights.Add(dirLight2);
+
+        SceneLightKitState mixedState = EvilHopLkitSceneDescriptor.CreateState(assetId, mixedLkit);
+        SceneLightKitState cleanState = EvilHopLkitSceneDescriptor.CreateState(assetId, cleanLkit);
+
+        // Compacted entries match clean state in exact order
+        Assert.Equal(3, mixedState.Lights.Length);
+        Assert.Equal(cleanState.Lights, mixedState.Lights);
+
+        // Source collection and its entries must not be mutated
+        Assert.Equal(7, mixedLkit.Lights.Count);
+        Assert.Null(mixedLkit.Lights[0]);
+        Assert.Same(ambientLight, mixedLkit.Lights[1]);
+        Assert.Null(mixedLkit.Lights[2]);
+        Assert.Same(dirLight1, mixedLkit.Lights[3]);
+        Assert.Null(mixedLkit.Lights[4]);
+        Assert.Same(dirLight2, mixedLkit.Lights[5]);
+        Assert.Null(mixedLkit.Lights[6]);
+        Assert.Equal(2.0f, dirLight1.Color.R, precision: 5);
+        Assert.Equal(new System.Numerics.Vector3(3f, 4f, 0f), dirLight1.At);
+
+        // SceneStateService + FrameLightingData.Create produce identical output
+        var mixedService = new SceneStateService();
+        var cleanService = new SceneStateService();
+        mixedService.AddLightKit(mixedState);
+        cleanService.AddLightKit(cleanState);
+
+        FrameLightingData mixedLighting = FrameLightingData.Create(null, fogDontRender: true, mixedService.ActiveLightKitState, lightKitDontRender: false);
+        FrameLightingData cleanLighting = FrameLightingData.Create(null, fogDontRender: true, cleanService.ActiveLightKitState, lightKitDontRender: false);
+
+        Assert.Equal(cleanLighting.HasSceneLightKit, mixedLighting.HasSceneLightKit);
+        Assert.Equal(cleanLighting.LightingAllowed, mixedLighting.LightingAllowed);
+        Assert.Equal(cleanLighting.AmbientColor, mixedLighting.AmbientColor);
+        Assert.Equal(cleanLighting.DirectionalLightCount, mixedLighting.DirectionalLightCount);
+        Assert.Equal(2, mixedLighting.DirectionalLightCount);
+        for (int i = 0; i < cleanLighting.DirectionalLightCount; i++)
+        {
+            Assert.Equal(cleanLighting.DirectionalLights[i].Direction, mixedLighting.DirectionalLights[i].Direction);
+            Assert.Equal(cleanLighting.DirectionalLights[i].Color, mixedLighting.DirectionalLights[i].Color);
+        }
+    }
+
+    [Fact]
+    public void EvilHopLkitSceneDescriptor_RegistrationAndPropertyEdits_WithNullLightEntries_DoNotThrow()
+    {
+        const uint assetId = 0x30000012u;
+        var lkit = new LightKitAsset
+        {
+            Id = new AssetId(assetId),
+            Name = "LIVE_NULL_LKIT"
+        };
+        lkit.Lights.Add(null);
+        lkit.Lights.Add(new LightKitAsset.Light
+        {
+            Type = LightKitAsset.Light.Shape.Directional,
+            Color = new Rgba(0.8f, 0.6f, 0.4f, 1f),
+            At = new System.Numerics.Vector3(0f, 3f, 4f)
+        });
+
+        var host = AssetHost.FromEvilHop(lkit, GameVersion.BFBB, Platform.GameCube);
+        var descriptor = new EvilHopLkitSceneDescriptor(host, lkit);
+        var renderer = new AssetRenderer();
+
+        descriptor.OnAdded(renderer, archive: null);
+        Assert.NotNull(renderer.SceneState.ActiveLightKitState);
+        Assert.Single(renderer.SceneState.ActiveLightKitState.Lights);
+        Assert.Equal(new Vector3(0f, 0.6f, 0.8f), renderer.SceneState.ActiveLightKitState.Lights[0].Direction);
+
+        // Simulate property edit replacing the remaining light with null (all-null)
+        lkit.Lights[1] = null;
+        host.NotifyAssetChanged(hard: false);
+        Assert.NotNull(renderer.SceneState.ActiveLightKitState);
+        Assert.Empty(renderer.SceneState.ActiveLightKitState.Lights);
+
+        descriptor.OnRemoved(renderer, isDisposing: false);
+        Assert.Null(renderer.SceneState.ActiveLightKitState);
+    }
+
+    [Fact]
     public void ArchiveSubscriber_PreAssetSubscriptions_WireEvilHopLookupsAndGlobalTables()
     {
         Archive archive = CreateHeadlessArchive(GameVersion.Incredibles, Platform.GameCube);

@@ -192,6 +192,69 @@ public class SceneDomainStoreTests
     }
 
     [Fact]
+    public void LightKitSceneStore_HandlesNullLightsArrayAndCompactedEvilHopLightKitStates()
+    {
+        var store = new LightKitSceneStore();
+        var envSource = new object();
+
+        // Direct SceneLightKitState with null Lights normalizes safely to empty array
+        var nullLightsState = new SceneLightKitState(0x2301u, null);
+        store.AddLightKit(nullLightsState);
+        Assert.NotNull(store.ActiveLightKitState);
+        Assert.Equal(0x2301u, store.ActiveLightKitState.AssetID);
+        Assert.Empty(store.ActiveLightKitState.Lights);
+
+        // Environment light kit update with compacted EvilHop state (null entries at start, middle, end)
+        var mixedLkit = new EvilHop.Assets.LightKitAsset
+        {
+            Id = new EvilHop.Common.AssetId(0x2302u),
+            Name = "ENV_MIXED_NULL_LKIT"
+        };
+        mixedLkit.Lights.Add(null);
+        mixedLkit.Lights.Add(new EvilHop.Assets.LightKitAsset.Light
+        {
+            Type = EvilHop.Assets.LightKitAsset.Light.Shape.Ambient,
+            Color = new EvilHop.Primitives.Rgba(0.1f, 0.2f, 0.3f, 1f),
+            At = System.Numerics.Vector3.Zero
+        });
+        mixedLkit.Lights.Add(null);
+        mixedLkit.Lights.Add(new EvilHop.Assets.LightKitAsset.Light
+        {
+            Type = EvilHop.Assets.LightKitAsset.Light.Shape.Directional,
+            Color = new EvilHop.Primitives.Rgba(0.9f, 0.8f, 0.7f, 1f),
+            At = new System.Numerics.Vector3(3f, 4f, 0f)
+        });
+        mixedLkit.Lights.Add(null);
+
+        SceneLightKitState envState = EvilHopLkitSceneDescriptor.CreateState(0x2302u, mixedLkit);
+        store.SetEnvironmentLightKit(envSource, envState);
+
+        Assert.NotNull(store.ActiveLightKitState);
+        Assert.Equal(0x2302u, store.ActiveLightKitState.AssetID);
+        Assert.Equal(2, store.ActiveLightKitState.Lights.Length);
+        Assert.Equal(1, store.ActiveLightKitState.Lights[0].Type);
+        Assert.Equal(2, store.ActiveLightKitState.Lights[1].Type);
+        Assert.Equal(new Vector3(0.6f, 0.8f, 0f), store.ActiveLightKitState.Lights[1].Direction);
+
+        // Updating environment light kit with an all-null EvilHop light kit compacts to empty safely
+        var allNullLkit = new EvilHop.Assets.LightKitAsset
+        {
+            Id = new EvilHop.Common.AssetId(0x2303u),
+            Name = "ENV_ALL_NULL_LKIT"
+        };
+        allNullLkit.Lights.Add(null);
+        allNullLkit.Lights.Add(null);
+
+        store.SetEnvironmentLightKit(envSource, EvilHopLkitSceneDescriptor.CreateState(0x2303u, allNullLkit));
+        Assert.NotNull(store.ActiveLightKitState);
+        Assert.Equal(0x2303u, store.ActiveLightKitState.AssetID);
+        Assert.Empty(store.ActiveLightKitState.Lights);
+
+        store.RemoveEnvironmentLightKit(envSource);
+        Assert.Equal(0x2301u, store.ActiveLightKitState.AssetID);
+    }
+
+    [Fact]
     public void FogSceneStore_ManagesSceneFogStateStack()
     {
         var store = new FogSceneStore();
