@@ -703,6 +703,131 @@ public class ArchiveEditorHelpersTests
         });
     }
 
+    [Theory]
+    [InlineData(true, false, true, true, true, false)]
+    [InlineData(false, true, true, true, true, false)]
+    [InlineData(false, false, false, true, true, false)]
+    [InlineData(false, false, true, false, true, false)]
+    [InlineData(false, false, true, true, false, false)]
+    [InlineData(false, false, true, true, true, true)]
+    public void ArchiveEditorDockingController_CanDockControls_RequiresLiveControllerContainerDestinationAndChildren(
+        bool controllerDisposed,
+        bool isDocked,
+        bool containerLive,
+        bool destinationLive,
+        bool allChildrenLive,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            ArchiveEditorDockingController.CanDockControls(
+                controllerDisposed,
+                isDocked,
+                containerLive,
+                destinationLive,
+                allChildrenLive));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void ArchiveEditorDockingController_TeardownDecisionHelpers_RequireBothEndpointsLive(
+        bool firstLive,
+        bool secondLive,
+        bool expected)
+    {
+        Assert.Equal(expected, ArchiveEditorDockingController.CanDetachChildFromContainer(firstLive, secondLive));
+        Assert.Equal(expected, ArchiveEditorDockingController.CanDetachContainerFromOrigin(firstLive, secondLive));
+        Assert.Equal(expected, ArchiveEditorDockingController.CanRestoreChildToSavedParent(firstLive, secondLive));
+    }
+
+    [Fact]
+    public void ArchiveEditorDockingController_DockControls_ReturnsFalseWhenControllerDestinationOrChildIsDisposed()
+    {
+        RunOnSta(() =>
+        {
+            using var destinationPanel = new Panel();
+            using var assetTypes = new ComboBox();
+            using var findAsset = new TextBox();
+            using var assetList = new ListView();
+
+            // Disposed controller returns false.
+            var disposedController = new ArchiveEditorDockingController();
+            disposedController.Dispose();
+            Assert.False(disposedController.DockControls(destinationPanel, assetTypes, findAsset, assetList));
+            Assert.False(disposedController.IsDocked);
+
+            // Disposed destination returns false.
+            using var controller = new ArchiveEditorDockingController();
+            var disposedDestination = new Panel();
+            disposedDestination.Dispose();
+            Assert.False(controller.DockControls(disposedDestination, assetTypes, findAsset, assetList));
+            Assert.False(controller.IsDocked);
+            Assert.Equal(0, controller.OriginalLayoutCount);
+
+            // Disposed child control returns false without mutating destination.
+            var disposedChild = new TextBox();
+            disposedChild.Dispose();
+            Assert.False(controller.DockControls(destinationPanel, assetTypes, disposedChild, assetList));
+            Assert.False(controller.IsDocked);
+            Assert.Empty(destinationPanel.Controls);
+            Assert.Equal(0, controller.OriginalLayoutCount);
+        });
+    }
+
+    [Fact]
+    public void ArchiveEditorDockingController_UndockControls_HandlesDisposedOriginSavedParentChildAndControllerSafely()
+    {
+        RunOnSta(() =>
+        {
+            // Case 1: Saved parent and one child are disposed before undock; live controls detach and state resets.
+            var originPanel = new Panel { Size = new Size(400, 400) };
+            using var destinationPanel = new Panel { Size = new Size(300, 500) };
+            using var assetTypes = new ComboBox();
+            var findAsset = new TextBox();
+            using var assetList = new ListView();
+
+            originPanel.Controls.Add(assetTypes);
+            originPanel.Controls.Add(findAsset);
+            originPanel.Controls.Add(assetList);
+
+            using var controller = new ArchiveEditorDockingController();
+            Assert.True(controller.DockControls(destinationPanel, assetTypes, findAsset, assetList));
+            Assert.Equal(3, controller.OriginalLayoutCount);
+
+            originPanel.Dispose();
+            findAsset.Dispose();
+
+            Assert.True(controller.UndockControls(destinationPanel, assetTypes, findAsset, assetList));
+            Assert.False(controller.IsDocked);
+            Assert.Equal(0, controller.OriginalLayoutCount);
+            Assert.Null(controller.Container.Parent);
+            Assert.Null(assetTypes.Parent);
+            Assert.Null(assetList.Parent);
+
+            // Case 2: Controller and origin are disposed before undock; teardown still clears layouts and resets IsDocked.
+            using var originPanel2 = new Panel();
+            var destinationPanel2 = new Panel();
+            using var assetTypes2 = new ComboBox();
+            using var findAsset2 = new TextBox();
+            using var assetList2 = new ListView();
+            originPanel2.Controls.Add(assetTypes2);
+            originPanel2.Controls.Add(findAsset2);
+            originPanel2.Controls.Add(assetList2);
+
+            var controller2 = new ArchiveEditorDockingController();
+            Assert.True(controller2.DockControls(destinationPanel2, assetTypes2, findAsset2, assetList2));
+            controller2.Dispose();
+            destinationPanel2.Dispose();
+
+            Assert.True(controller2.UndockControls(destinationPanel2, assetTypes2, findAsset2, assetList2));
+            Assert.False(controller2.IsDocked);
+            Assert.Equal(0, controller2.OriginalLayoutCount);
+        });
+    }
+
     [Fact]
     public void AssetHostSearchAndDiffHelper_TryParseSearchAssetId_MatchesLegacyParityAndThrowsNoExceptionsOnHex()
     {

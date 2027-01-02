@@ -404,6 +404,103 @@ public class MainFormHardeningTests
     }
 
     [Fact]
+    public void MainForm_UndockEditor_RestoresTabAndKeepsTabPageAliveWhenShowThrows()
+    {
+        RunOnSta(() =>
+        {
+            var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+            using var hostForm = new Form { Size = new Size(600, 300) };
+            using var tabControl = new TabControl { Dock = DockStyle.Fill };
+            hostForm.Controls.Add(tabControl);
+
+            var failingEditor = new TestDockedInternalEditor(new AssetFOG("failing_show_test"))
+            {
+                TopLevel = false,
+                FormBorderStyle = FormBorderStyle.None,
+                Dock = DockStyle.Fill,
+                IsDocked = true,
+                ThrowOnShow = true,
+            };
+            var page = new TabPage("FailingEditor");
+            page.Controls.Add(failingEditor);
+            tabControl.TabPages.Add(page);
+
+            SetPrivateField(mainForm, "tabControlRight", tabControl);
+
+            try
+            {
+                mainForm.UndockEditor(0);
+
+                Assert.False(page.IsDisposed);
+                Assert.Single(tabControl.TabPages);
+                Assert.Same(page, tabControl.TabPages[0]);
+                Assert.Same(page, tabControl.SelectedTab);
+                Assert.False(failingEditor.TopLevel);
+                Assert.Equal(FormBorderStyle.None, failingEditor.FormBorderStyle);
+                Assert.Equal(DockStyle.Fill, failingEditor.Dock);
+                Assert.True(failingEditor.IsDocked);
+                Assert.True(page.Controls.Contains(failingEditor));
+            }
+            finally
+            {
+                if (!failingEditor.IsDisposed)
+                    failingEditor.Dispose();
+            }
+        });
+    }
+
+    [Fact]
+    public void MainForm_AssetListDocking_AndPanelLeft_NoOpSafelyWhenControlsAreNullOrNotLive()
+    {
+        var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
+
+        Assert.Null(mainForm.PanelLeft);
+
+        // Must no-op safely when splitContainer1 / PanelLeft are null.
+        mainForm.DockAssetList();
+        mainForm.UndockAssetList();
+        mainForm.RefreshAssetListDock();
+    }
+
+    [Fact]
+    public void ArchiveEditor_DockingAndVisibilityGuards_NoOpSafelyWhenMainFormControlsAndMenuItemsAreNull()
+    {
+        MainForm previousMainForm = Program.MainForm;
+        try
+        {
+            Program.MainForm = null;
+            var editor = (ArchiveEditor)RuntimeHelpers.GetUninitializedObject(typeof(ArchiveEditor));
+            var teardown = new ArchiveEditorTeardownCoordinator(
+                hasActiveOperation: () => false,
+                cancelOperations: () => { },
+                cancelAndDrainAsync: _ => System.Threading.Tasks.Task.CompletedTask,
+                disposeUiResources: () => { },
+                disposeArchiveAndSubscriptions: _ => { },
+                disposeCoordinators: () => { },
+                tryPostToUiThread: _ => false,
+                onDeferredArchiveDisposalSkipped: () => { },
+                unregisterArchiveSubscriptions: () => { });
+            teardown.BeginClosing();
+            SetPrivateField(editor, "teardownCoordinator", teardown);
+
+            // Null controls, null menu items, and null MainForm must not throw.
+            editor.SetTargetedOn();
+            editor.MoveAssetListToControl(null);
+            editor.AssetListDocked = true;
+            editor.MoveAssetListBack(null);
+            Assert.False(editor.AssetListDocked);
+
+            editor.AssetListDocked = true;
+            editor.DisposeEditorUiResources();
+            Assert.False(editor.AssetListDocked);
+        }
+        finally
+        {
+            Program.MainForm = previousMainForm;
+        }
+    }
+
+    [Fact]
     public void MainForm_TabControlMiddleClick_NoOpsOnInvalidTabsAndClosesLiveEditorRespectingCancellation()
     {
         RunOnSta(() =>
@@ -1183,6 +1280,7 @@ public class MainFormHardeningTests
     {
         public bool CancelClose;
         public int CloseAttempts;
+        public bool ThrowOnShow;
 
         public TestDockedInternalEditor(Asset asset) : base(asset, archiveEditor: null)
         {
@@ -1192,6 +1290,14 @@ public class MainFormHardeningTests
                 if (CancelClose)
                     e.Cancel = true;
             };
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (ThrowOnShow && value && TopLevel)
+                throw new InvalidOperationException("Simulated Show failure");
+
+            base.SetVisibleCore(value);
         }
     }
 

@@ -34,6 +34,25 @@ public sealed class ArchiveEditorDockingController : IDisposable
 
     public TableLayoutPanel Container => assetListContainer;
 
+    internal int OriginalLayoutCount => originalLayouts.Count;
+
+    internal static bool CanDockControls(
+        bool controllerDisposed,
+        bool isDocked,
+        bool containerLive,
+        bool destinationLive,
+        bool allChildrenLive) =>
+        !controllerDisposed && !isDocked && containerLive && destinationLive && allChildrenLive;
+
+    internal static bool CanDetachChildFromContainer(bool containerLive, bool childLive) =>
+        containerLive && childLive;
+
+    internal static bool CanDetachContainerFromOrigin(bool originLive, bool containerLive) =>
+        originLive && containerLive;
+
+    internal static bool CanRestoreChildToSavedParent(bool childLive, bool savedParentLive) =>
+        childLive && savedParentLive;
+
     internal static bool ResolveAndApplyEnabledState(
         bool currentEnabled,
         bool? requestedEnabled,
@@ -51,7 +70,7 @@ public sealed class ArchiveEditorDockingController : IDisposable
         IsContainerEnabled = ResolveAndApplyEnabledState(
             IsContainerEnabled,
             enabled,
-            disposed || assetListContainer.IsDisposed,
+            disposed || !LiveFormGuard.IsLive(assetListContainer),
             value => assetListContainer.Enabled = value);
     }
 
@@ -67,24 +86,38 @@ public sealed class ArchiveEditorDockingController : IDisposable
         ArgumentNullException.ThrowIfNull(findAssetControl);
         ArgumentNullException.ThrowIfNull(assetListControl);
 
+        bool containerLive = !disposed && LiveFormGuard.IsLive(assetListContainer);
         IsContainerEnabled = ResolveAndApplyEnabledState(
             IsContainerEnabled,
             isEnabled,
-            disposed || assetListContainer.IsDisposed,
+            !containerLive,
             value => assetListContainer.Enabled = value);
 
-        if (IsDocked)
+        bool allChildrenLive =
+            LiveFormGuard.IsLive(assetTypesControl) &&
+            LiveFormGuard.IsLive(findAssetControl) &&
+            LiveFormGuard.IsLive(assetListControl);
+
+        if (!CanDockControls(
+            controllerDisposed: disposed,
+            isDocked: IsDocked,
+            containerLive: containerLive,
+            destinationLive: LiveFormGuard.IsLive(destination),
+            allChildrenLive: allChildrenLive))
+        {
             return false;
+        }
 
         Control[] controls = [assetTypesControl, findAssetControl, assetListControl];
 
         originalLayouts.Clear();
         foreach (Control control in controls)
         {
+            Control parent = LiveFormGuard.IsLive(control.Parent) ? control.Parent : null;
             originalLayouts[control] = new ControlLayout
             {
-                Parent = control.Parent,
-                Index = control.Parent?.Controls.GetChildIndex(control) ?? 0,
+                Parent = parent,
+                Index = parent != null ? parent.Controls.GetChildIndex(control) : 0,
                 Dock = control.Dock,
                 Bounds = control.Bounds,
                 Anchor = control.Anchor,
@@ -100,7 +133,10 @@ public sealed class ArchiveEditorDockingController : IDisposable
         assetListContainer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
         foreach (Control control in controls)
-            control.Parent?.Controls.Remove(control);
+        {
+            if (LiveFormGuard.IsLive(control.Parent))
+                control.Parent.Controls.Remove(control);
+        }
 
         destination.Controls.Add(assetListContainer);
 
@@ -127,15 +163,11 @@ public sealed class ArchiveEditorDockingController : IDisposable
         Control assetListControl,
         bool? isEnabled = null)
     {
-        ArgumentNullException.ThrowIfNull(origin);
-        ArgumentNullException.ThrowIfNull(assetTypesControl);
-        ArgumentNullException.ThrowIfNull(findAssetControl);
-        ArgumentNullException.ThrowIfNull(assetListControl);
-
+        bool containerLive = !disposed && LiveFormGuard.IsLive(assetListContainer);
         IsContainerEnabled = ResolveAndApplyEnabledState(
             IsContainerEnabled,
             isEnabled,
-            disposed || assetListContainer.IsDisposed,
+            !containerLive,
             value => assetListContainer.Enabled = value);
 
         if (!IsDocked)
@@ -143,29 +175,51 @@ public sealed class ArchiveEditorDockingController : IDisposable
 
         Control[] controls = [assetTypesControl, findAssetControl, assetListControl];
 
-        foreach (Control control in controls)
-            assetListContainer.Controls.Remove(control);
-
-        origin.Controls.Remove(assetListContainer);
-
-        foreach (Control control in controls)
+        try
         {
-            ControlLayout layout = originalLayouts[control];
-            layout.Parent?.Controls.Add(control);
-            control.Dock = layout.Dock;
-            control.Anchor = layout.Anchor;
-            control.Margin = layout.Margin;
-            control.Bounds = layout.Bounds;
+            foreach (Control control in controls)
+            {
+                if (CanDetachChildFromContainer(containerLive, LiveFormGuard.IsLive(control)))
+                    assetListContainer.Controls.Remove(control);
+            }
+
+            if (CanDetachContainerFromOrigin(LiveFormGuard.IsLive(origin), containerLive))
+                origin.Controls.Remove(assetListContainer);
+
+            foreach (Control control in controls)
+            {
+                if (control == null || !LiveFormGuard.IsLive(control))
+                    continue;
+                if (!originalLayouts.TryGetValue(control, out ControlLayout layout))
+                    continue;
+
+                if (CanRestoreChildToSavedParent(childLive: true, LiveFormGuard.IsLive(layout.Parent)))
+                    layout.Parent.Controls.Add(control);
+
+                control.Dock = layout.Dock;
+                control.Anchor = layout.Anchor;
+                control.Margin = layout.Margin;
+                control.Bounds = layout.Bounds;
+            }
+
+            foreach (Control control in controls
+                .Where(c => c != null && originalLayouts.ContainsKey(c))
+                .OrderBy(c => originalLayouts[c].Index))
+            {
+                ControlLayout layout = originalLayouts[control];
+                if (CanRestoreChildToSavedParent(LiveFormGuard.IsLive(control), LiveFormGuard.IsLive(layout.Parent)) &&
+                    layout.Parent.Controls.Contains(control))
+                {
+                    layout.Parent.Controls.SetChildIndex(control, layout.Index);
+                }
+            }
+        }
+        finally
+        {
+            originalLayouts.Clear();
+            IsDocked = false;
         }
 
-        foreach (Control control in controls.OrderBy(c => originalLayouts[c].Index))
-        {
-            ControlLayout layout = originalLayouts[control];
-            layout.Parent?.Controls.SetChildIndex(control, layout.Index);
-        }
-
-        originalLayouts.Clear();
-        IsDocked = false;
         return true;
     }
 

@@ -223,13 +223,19 @@ public partial class ArchiveEditor
 
     public void SetTargetedOn()
     {
-        if (archive == null)
+        if (archive == null || !LiveFormGuard.IsLive(this))
             return;
 
-        Program.ArchiveManager.ClearTemplateFocus();
-        checkBoxTemplateFocus.Checked = true;
-        if (Program.MainForm.AutoDockArchiveEditors && Program.MainForm.ShowToolbar)
-            Program.MainForm.DockAssetList(this);
+        Program.ArchiveManager?.ClearTemplateFocus();
+        if (LiveFormGuard.IsLive(checkBoxTemplateFocus))
+            checkBoxTemplateFocus.Checked = true;
+
+        if (LiveFormGuard.TryGetLiveMainForm(out MainForm mainForm) &&
+            mainForm.AutoDockArchiveEditors &&
+            mainForm.ShowToolbar)
+        {
+            mainForm.DockAssetList(this);
+        }
     }
 
     public void HideAssets(HashSet<AssetHost> hosts)
@@ -293,8 +299,19 @@ public partial class ArchiveEditor
 
     public void MoveAssetListToControl(Panel destination)
     {
+        if (AssetListDocked ||
+            !LiveFormGuard.IsLive(this) ||
+            !LiveFormGuard.IsLive(destination) ||
+            dockingController == null ||
+            !LiveFormGuard.IsLive(comboBoxAssetTypes) ||
+            !LiveFormGuard.IsLive(textBoxFindAsset) ||
+            !LiveFormGuard.IsLive(listViewAssets))
+        {
+            return;
+        }
+
         bool shouldEnable = !IsBusyOrClosing;
-        if (AssetListDocked || !dockingController.DockControls(destination, comboBoxAssetTypes, textBoxFindAsset, listViewAssets, isEnabled: shouldEnable))
+        if (!dockingController.DockControls(destination, comboBoxAssetTypes, textBoxFindAsset, listViewAssets, isEnabled: shouldEnable))
             return;
 
         listViewAssets.KeyDown += ArchiveEditor_KeyDown;
@@ -303,18 +320,34 @@ public partial class ArchiveEditor
 
         AssetListDocked = true;
         SyncEditorUiEnabled(shouldEnable);
-        Hide();
+        if (LiveFormGuard.IsLive(this))
+            Hide();
     }
 
     public void MoveAssetListBack(Control origin)
     {
-        bool shouldEnable = !IsBusyOrClosing;
-        if (!AssetListDocked || !dockingController.UndockControls(origin, comboBoxAssetTypes, textBoxFindAsset, listViewAssets, isEnabled: shouldEnable))
+        if (!AssetListDocked)
             return;
 
-        listViewAssets.KeyDown -= ArchiveEditor_KeyDown;
-        listViewAssets.KeyUp -= ArchiveEditor_KeyUp;
-        listViewAssets.LostFocus -= ArchiveEditor_Deactivate;
+        bool shouldEnable = !IsBusyOrClosing;
+        if (dockingController != null)
+        {
+            bool undocked = dockingController.UndockControls(
+                origin,
+                comboBoxAssetTypes,
+                textBoxFindAsset,
+                listViewAssets,
+                isEnabled: shouldEnable);
+            if (!undocked && dockingController.IsDocked)
+                return;
+        }
+
+        if (LiveFormGuard.IsLive(listViewAssets))
+        {
+            listViewAssets.KeyDown -= ArchiveEditor_KeyDown;
+            listViewAssets.KeyUp -= ArchiveEditor_KeyUp;
+            listViewAssets.LostFocus -= ArchiveEditor_Deactivate;
+        }
 
         AssetListDocked = false;
         SyncEditorUiEnabled(shouldEnable);
@@ -333,15 +366,24 @@ public partial class ArchiveEditor
 
     private void SetDockedMenuItemsVisibility(bool value)
     {
-        fileToolStripMenuItem1.Visible = value;
-        editToolStripMenuItem1.Visible = value;
-        toolsToolStripMenuItem1.Visible = value;
-        toolStripSeparatorExtra1.Visible = value;
+        if (!LiveFormGuard.IsLive(this))
+            return;
 
-        addLayerToolStripMenuItem.Visible = value;
-        removeLayerToolStripMenuItem.Visible = value;
-        moveLayerUpToolStripMenuItem.Visible = value;
-        moveLayerDownToolStripMenuItem.Visible = value;
-        toolStripSeparatorLayerEditBox.Visible = value;
+        SetToolStripItemVisible(fileToolStripMenuItem1, value);
+        SetToolStripItemVisible(editToolStripMenuItem1, value);
+        SetToolStripItemVisible(toolsToolStripMenuItem1, value);
+        SetToolStripItemVisible(toolStripSeparatorExtra1, value);
+
+        SetToolStripItemVisible(addLayerToolStripMenuItem, value);
+        SetToolStripItemVisible(removeLayerToolStripMenuItem, value);
+        SetToolStripItemVisible(moveLayerUpToolStripMenuItem, value);
+        SetToolStripItemVisible(moveLayerDownToolStripMenuItem, value);
+        SetToolStripItemVisible(toolStripSeparatorLayerEditBox, value);
+    }
+
+    private static void SetToolStripItemVisible(ToolStripItem item, bool visible)
+    {
+        if (item != null && !item.IsDisposed)
+            item.Visible = visible;
     }
 }

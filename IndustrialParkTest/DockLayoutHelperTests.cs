@@ -287,4 +287,156 @@ public class DockLayoutHelperTests
         Assert.False(isInDockingZone);
         Assert.False(queried);
     }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void CanBeginUndock_RequiresLiveFormAndTabControl(bool formLive, bool tabControlLive, bool expected)
+    {
+        Assert.Equal(expected, DockLayoutHelper.CanBeginUndock(formLive, tabControlLive));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, true)]
+    public void CanBeginUndockedWindowDrag_RequiresLiveFormAndReadyEditorHandle(
+        bool formLive,
+        bool editorHandleReady,
+        bool expected)
+    {
+        Assert.Equal(expected, DockLayoutHelper.CanBeginUndockedWindowDrag(formLive, editorHandleReady));
+    }
+
+    [Theory]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, false, true, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(true, true, true, true)]
+    public void CanMutateAssetListDock_RequiresLiveFormSplitContainerAndPanelLeft(
+        bool formLive,
+        bool splitContainerLive,
+        bool panelLeftLive,
+        bool expected)
+    {
+        Assert.Equal(
+            expected,
+            DockLayoutHelper.CanMutateAssetListDock(formLive, splitContainerLive, panelLeftLive));
+    }
+
+    [Fact]
+    public void TryUndockEditor_CollapsesEmptyDockPanelBeforeNativeDragAndDisposesPageAfterShow()
+    {
+        var steps = new System.Collections.Generic.List<string>();
+
+        bool result = DockLayoutHelper.TryUndockEditor(
+            formLive: true,
+            tabControlLive: true,
+            collapseEnabled: true,
+            detachFromTab: () => steps.Add("detach"),
+            showFloatingEditor: () => steps.Add("show"),
+            restoreToTab: () => steps.Add("restore"),
+            disposeTabPage: () => steps.Add("disposePage"),
+            collapseDockPanelIfEmpty: () => steps.Add("collapse"),
+            isFormLiveAfterShow: () => true,
+            isEditorHandleReadyAfterShow: () => true,
+            beginNativeWindowDrag: () => steps.Add("drag"));
+
+        Assert.True(result);
+        Assert.Equal(["detach", "show", "disposePage", "collapse", "drag"], steps);
+    }
+
+    [Fact]
+    public void TryUndockEditor_RestoresTabAndSkipsDisposeCollapseAndDragWhenShowThrows()
+    {
+        var steps = new System.Collections.Generic.List<string>();
+
+        bool result = DockLayoutHelper.TryUndockEditor(
+            formLive: true,
+            tabControlLive: true,
+            collapseEnabled: true,
+            detachFromTab: () => steps.Add("detach"),
+            showFloatingEditor: () =>
+            {
+                steps.Add("show");
+                throw new System.InvalidOperationException("Simulated Show failure");
+            },
+            restoreToTab: () => steps.Add("restore"),
+            disposeTabPage: () => steps.Add("disposePage"),
+            collapseDockPanelIfEmpty: () => steps.Add("collapse"),
+            isFormLiveAfterShow: () => true,
+            isEditorHandleReadyAfterShow: () => true,
+            beginNativeWindowDrag: () => steps.Add("drag"));
+
+        Assert.False(result);
+        Assert.Equal(["detach", "show", "restore"], steps);
+    }
+
+    [Fact]
+    public void TryUndockEditor_NoOpsWhenFormOrTabControlNotLive_AndSkipsNativeDragWhenHandleNotReady()
+    {
+        var steps = new System.Collections.Generic.List<string>();
+
+        Assert.False(DockLayoutHelper.TryUndockEditor(
+            formLive: false,
+            tabControlLive: true,
+            collapseEnabled: true,
+            detachFromTab: () => steps.Add("detach"),
+            showFloatingEditor: () => steps.Add("show"),
+            restoreToTab: () => steps.Add("restore"),
+            disposeTabPage: () => steps.Add("disposePage"),
+            collapseDockPanelIfEmpty: () => steps.Add("collapse"),
+            isFormLiveAfterShow: () => true,
+            isEditorHandleReadyAfterShow: () => true,
+            beginNativeWindowDrag: () => steps.Add("drag")));
+        Assert.Empty(steps);
+
+        Assert.False(DockLayoutHelper.TryUndockEditor(
+            formLive: true,
+            tabControlLive: false,
+            collapseEnabled: true,
+            detachFromTab: () => steps.Add("detach"),
+            showFloatingEditor: () => steps.Add("show"),
+            restoreToTab: () => steps.Add("restore"),
+            disposeTabPage: () => steps.Add("disposePage"),
+            collapseDockPanelIfEmpty: () => steps.Add("collapse"),
+            isFormLiveAfterShow: () => true,
+            isEditorHandleReadyAfterShow: () => true,
+            beginNativeWindowDrag: () => steps.Add("drag")));
+        Assert.Empty(steps);
+
+        // Editor handle not ready after Show skips native drag, while still disposing page and collapsing panel.
+        Assert.True(DockLayoutHelper.TryUndockEditor(
+            formLive: true,
+            tabControlLive: true,
+            collapseEnabled: true,
+            detachFromTab: () => steps.Add("detach"),
+            showFloatingEditor: () => steps.Add("show"),
+            restoreToTab: () => steps.Add("restore"),
+            disposeTabPage: () => steps.Add("disposePage"),
+            collapseDockPanelIfEmpty: () => steps.Add("collapse"),
+            isFormLiveAfterShow: () => true,
+            isEditorHandleReadyAfterShow: () => false,
+            beginNativeWindowDrag: () => steps.Add("drag")));
+        Assert.Equal(["detach", "show", "disposePage", "collapse"], steps);
+
+        // Form disposing after Show skips native drag; collapseEnabled: false skips collapse.
+        steps.Clear();
+        Assert.True(DockLayoutHelper.TryUndockEditor(
+            formLive: true,
+            tabControlLive: true,
+            collapseEnabled: false,
+            detachFromTab: () => steps.Add("detach"),
+            showFloatingEditor: () => steps.Add("show"),
+            restoreToTab: () => steps.Add("restore"),
+            disposeTabPage: () => steps.Add("disposePage"),
+            collapseDockPanelIfEmpty: () => steps.Add("collapse"),
+            isFormLiveAfterShow: () => false,
+            isEditorHandleReadyAfterShow: () => true,
+            beginNativeWindowDrag: () => steps.Add("drag")));
+        Assert.Equal(["detach", "show", "disposePage"], steps);
+    }
 }
