@@ -78,6 +78,9 @@ public class UndoBuffer
     public bool CanUndo => currentIndex >= 0 && !IsTargetBusyOrClosing(entries[currentIndex].Action);
     public bool CanRedo => currentIndex < entries.Count - 1 && !IsTargetBusyOrClosing(entries[currentIndex + 1].Action);
 
+    internal bool HasActiveTransaction(ArchiveEditor archive) =>
+        archive == null ? nullActiveTransaction != null : activeTransactions.ContainsKey(archive);
+
     /// <summary>
     /// Raised whenever CanUndo or CanRedo may have changed.
     /// </summary>

@@ -925,4 +925,45 @@ public sealed class MultiArchiveUndoBakeScaleTests
         Assert.Equal(bakedModelId, redoneSimp.Physical.ModelId.Value);
         Assert.Equal(new NumVector3(2f, 6f, 12f), redoneSimp.Position);
     }
+
+    [Fact]
+    public void UndoBuffer_HasActiveTransaction_TracksSingleMultiNullAndExceptionUnwoundScopes()
+    {
+        var undoBuffer = new UndoBuffer();
+        using var harnessA = new HeadlessArchiveEditorHarness(CreateArchive(), undoBuffer);
+        using var harnessB = new HeadlessArchiveEditorHarness(CreateArchive(), undoBuffer);
+
+        Assert.False(undoBuffer.HasActiveTransaction(harnessA.Editor));
+        Assert.False(undoBuffer.HasActiveTransaction(harnessB.Editor));
+        Assert.False(undoBuffer.HasActiveTransaction(null));
+
+        Assert.Throws<InvalidOperationException>((Action)(() =>
+        {
+            using (undoBuffer.BeginTransactionScope(harnessA.Editor))
+            {
+                Assert.True(undoBuffer.HasActiveTransaction(harnessA.Editor));
+                Assert.False(undoBuffer.HasActiveTransaction(harnessB.Editor));
+                throw new InvalidOperationException("simulated failure");
+            }
+        }));
+
+        Assert.False(undoBuffer.HasActiveTransaction(harnessA.Editor));
+
+        using (undoBuffer.BeginTransactionScope([harnessA.Editor, harnessB.Editor]))
+        {
+            Assert.True(undoBuffer.HasActiveTransaction(harnessA.Editor));
+            Assert.True(undoBuffer.HasActiveTransaction(harnessB.Editor));
+            Assert.False(undoBuffer.HasActiveTransaction(null));
+        }
+
+        Assert.False(undoBuffer.HasActiveTransaction(harnessA.Editor));
+        Assert.False(undoBuffer.HasActiveTransaction(harnessB.Editor));
+
+        using (undoBuffer.BeginTransactionScope((ArchiveEditor)null))
+        {
+            Assert.True(undoBuffer.HasActiveTransaction(null));
+        }
+
+        Assert.False(undoBuffer.HasActiveTransaction(null));
+    }
 }
