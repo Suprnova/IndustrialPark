@@ -1101,7 +1101,7 @@ public class AssetRendererAndTextureBatchTests
         public bool SpecialBlendMode(SharpRenderer renderer) => false;
     }
 
-    private sealed class FakeGpuOwningRenderAdapter(uint assetId, object targetAsset = null) : IAssetRenderAdapter, IGpuResourceOwner
+    private sealed class FakeGpuOwningRenderAdapter(uint assetId, object targetAsset = null) : IAssetRenderAdapter, IAssetPickAdapter, IGpuResourceOwner
     {
         public uint AssetID { get; } = assetId;
         public object TargetAsset { get; } = targetAsset;
@@ -1109,6 +1109,7 @@ public class AssetRendererAndTextureBatchTests
         public bool IsJsp => false;
         public bool IsWidget => false;
         public bool IsUI => false;
+        public bool IsUIAsset => false;
         public float UiSortZ => 0f;
         public Matrix World => Matrix.Identity;
 
@@ -1123,6 +1124,8 @@ public class AssetRendererAndTextureBatchTests
         public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
         public void UpdateMovementPreview(double frames) { }
         public void ResetMovementPreview() { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+        public BoundingBox GetBoundingBox() => new(Vector3.Zero, Vector3.One);
 
         public void ReleaseGpuResources()
         {
@@ -1153,38 +1156,64 @@ public class AssetRendererAndTextureBatchTests
     [Fact]
     public void AssetRenderer_RemoveFromRenderableAssets_ReleasesGpuResourceOwnerAdapterOutsideLocks()
     {
-        var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        using var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var renderable = new FakeRenderableAsset { assetID = 0x9001u };
         var adapter = new FakeGpuOwningRenderAdapter(renderable.assetID, renderable);
+        var probeAdapter = new FakeGpuOwningRenderAdapter(0x9002u);
 
-        object renderAdaptersLock = typeof(AssetRenderer)
-            .GetField("renderAdapters", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(renderer)!;
-        object pickAdaptersLock = typeof(AssetRenderer)
-            .GetField("pickAdapters", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(renderer)!;
         Assert.Null(typeof(AssetRenderer).GetField("renderableAssets", BindingFlags.Instance | BindingFlags.NonPublic));
         Assert.Null(typeof(AssetRenderer).GetField("renderableAssetsDirty", BindingFlags.Instance | BindingFlags.NonPublic));
+        Assert.Null(typeof(AssetRenderer).GetField("renderAdapters", BindingFlags.Instance | BindingFlags.NonPublic));
+        Assert.Null(typeof(AssetRenderer).GetField("pickAdapters", BindingFlags.Instance | BindingFlags.NonPublic));
+        Assert.Null(typeof(AssetRenderer).GetField("modelIndex", BindingFlags.Instance | BindingFlags.NonPublic));
+        Assert.Null(typeof(AssetRenderer).GetField("renderAdaptersSnapshot", BindingFlags.Instance | BindingFlags.NonPublic));
+        Assert.Null(typeof(AssetRenderer).GetField("pickAdaptersSnapshot", BindingFlags.Instance | BindingFlags.NonPublic));
+        Assert.Null(typeof(AssetRenderer).GetField("renderAdapterLookupCount", BindingFlags.Instance | BindingFlags.NonPublic));
 
-        bool heldRenderAdaptersLock = true;
-        bool heldPickAdaptersLock = true;
+        bool crossThreadProbeCompleted = false;
+        Exception probeException = null;
         adapter.OnReleaseGpuResources = () =>
         {
-            heldRenderAdaptersLock = Monitor.IsEntered(renderAdaptersLock);
-            heldPickAdaptersLock = Monitor.IsEntered(pickAdaptersLock);
+            var probeThread = new Thread(() =>
+            {
+                try
+                {
+                    renderer.AddRenderAdapter(probeAdapter, probeAdapter);
+                    Assert.True(renderer.TryGetRenderAdapter(probeAdapter.AssetID, out var foundRender));
+                    Assert.Same(probeAdapter, foundRender);
+                    Assert.True(renderer.TryGetPickAdapter(probeAdapter.AssetID, out var foundPick));
+                    Assert.Same(probeAdapter, foundPick);
+                    Assert.Contains(probeAdapter, renderer.GetRenderAdaptersSnapshot());
+                    Assert.Contains(probeAdapter, renderer.GetPickAdaptersSnapshot());
+                    renderer.RemoveRenderAdapter(probeAdapter);
+                    Assert.False(renderer.TryGetRenderAdapter(probeAdapter.AssetID, out _));
+                    Assert.False(renderer.TryGetPickAdapter(probeAdapter.AssetID, out _));
+                }
+                catch (Exception ex)
+                {
+                    probeException = ex;
+                }
+            })
+            {
+                IsBackground = true
+            };
+
+            probeThread.Start();
+            crossThreadProbeCompleted = probeThread.Join(TimeSpan.FromSeconds(30));
         };
 
-        renderer.AddRenderAdapter(adapter);
+        renderer.AddRenderAdapter(adapter, adapter);
         Assert.True(renderer.TryGetRenderAdapter(renderable.assetID, out var registered));
         Assert.Same(adapter, registered);
 
         renderer.RemoveFromRenderableAssets(renderable);
 
         Assert.Equal(1, adapter.ReleaseCount);
-        Assert.False(heldRenderAdaptersLock);
-        Assert.False(heldPickAdaptersLock);
+        Assert.True(crossThreadProbeCompleted);
+        Assert.Null(probeException);
         Assert.False(renderer.TryGetRenderAdapter(renderable.assetID, out _));
         Assert.Empty(renderer.GetRenderAdaptersSnapshot());
+        Assert.Empty(renderer.GetPickAdaptersSnapshot());
     }
 
     [Fact]

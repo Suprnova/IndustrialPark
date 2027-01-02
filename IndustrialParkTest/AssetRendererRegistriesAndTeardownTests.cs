@@ -1303,4 +1303,382 @@ public sealed class AssetRendererRegistriesAndTeardownTests
             bytesForEmptyTargetWithLargeSiblings <= 512,
             $"Expected unregistering an empty archive alongside large siblings to avoid scanning/allocating, but allocated {bytesForEmptyTargetWithLargeSiblings} B.");
     }
+
+    private sealed class TrackingRenderPickAdapter(
+        uint assetId,
+        Func<IEnumerable<uint>> modelIdsProvider = null,
+        Action onRelease = null)
+        : IAssetRenderAdapter, IAssetPickAdapter, IModelDependentRenderAdapter, IGpuResourceOwner, ITrackedGpuResourceOwner
+    {
+        public uint AssetID { get; } = assetId;
+        public object TargetAsset => null;
+        public bool IsSelected => false;
+        public bool IsJsp => false;
+        public bool IsWidget => false;
+        public bool IsUI => false;
+        public bool IsUIAsset => false;
+        public float UiSortZ => 0f;
+        public Matrix World => Matrix.Identity;
+
+        public int TrackCalls { get; private set; }
+        public GpuResourceRegistry LastTrackedRegistry { get; private set; }
+        public int OwnedReleaseCalls { get; private set; }
+        public int GpuReleaseCalls { get; private set; }
+
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float GetCameraDepth(Vector3 cameraPosition, Vector3 cameraForward) => 0f;
+        public void UpdateMovementPreview(double frames) { }
+        public void ResetMovementPreview() { }
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+        public BoundingBox GetBoundingBox() => new(Vector3.Zero, Vector3.One);
+
+        public void CollectReferencedModelIds(AssetRenderer renderer, List<uint> modelIds)
+        {
+            if (modelIdsProvider == null)
+                return;
+
+            foreach (uint id in modelIdsProvider())
+                modelIds.Add(id);
+        }
+
+        public void ReleaseGpuResources()
+        {
+            GpuReleaseCalls++;
+            onRelease?.Invoke();
+        }
+
+        public void RebuildGpuResources(SharpRenderer renderer) { }
+
+        void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry)
+        {
+            TrackCalls++;
+            LastTrackedRegistry = fallbackRegistry;
+        }
+
+        void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources()
+        {
+            OwnedReleaseCalls++;
+            onRelease?.Invoke();
+        }
+    }
+
+    private sealed class TrackedDirectRenderableAsset(uint id) : IRenderableAsset, ITrackedGpuResourceOwner
+    {
+        public uint assetID { get; } = id;
+        public int TrackCalls { get; private set; }
+        public GpuResourceRegistry LastTrackedRegistry { get; private set; }
+        public int OwnedReleaseCalls { get; private set; }
+
+        public void CalculateTransformation(SharpRenderer renderer) { }
+        public bool ShouldDraw(SharpRenderer renderer) => true;
+        public void Draw(SharpRenderer renderer) { }
+        public bool SpecialBlendMode(SharpRenderer renderer) => false;
+        public float GetDistanceFrom(Vector3 position) => 0f;
+        public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray) => null;
+
+        void ITrackedGpuResourceOwner.TrackCurrentGpuResourceIfUnset(GpuResourceRegistry fallbackRegistry)
+        {
+            TrackCalls++;
+            LastTrackedRegistry = fallbackRegistry;
+        }
+
+        void ITrackedGpuResourceOwner.ReleaseOwnedGpuResources()
+        {
+            OwnedReleaseCalls++;
+        }
+    }
+
+    [Fact]
+    public void RenderAdapterRegistry_HandlesAddReplacePickRemovalSnapshotsLookupAndVersionCounters()
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new RenderAdapterRegistry(gpuResources);
+
+        Assert.Equal(0, registry.Version);
+        Assert.Equal(0, registry.LookupCount);
+
+        IAssetRenderAdapter[] emptyRender1 = registry.GetRenderAdaptersArray();
+        IAssetRenderAdapter[] emptyRender2 = registry.GetRenderAdaptersArray();
+        Assert.Empty(emptyRender1);
+        Assert.Same(emptyRender1, emptyRender2);
+
+        IAssetPickAdapter[] emptyPick1 = registry.GetPickAdaptersArray();
+        IAssetPickAdapter[] emptyPick2 = registry.GetPickAdaptersArray();
+        Assert.Empty(emptyPick1);
+        Assert.Same(emptyPick1, emptyPick2);
+
+        const uint assetId = 0x54000001u;
+        var adapter1 = new TrackingRenderPickAdapter(assetId);
+        var adapter2 = new TrackingRenderPickAdapter(assetId);
+
+        registry.Add(adapter1, adapter1);
+        Assert.Equal(1, registry.Version);
+        Assert.Equal(1, adapter1.TrackCalls);
+        Assert.Same(gpuResources, adapter1.LastTrackedRegistry);
+
+        Assert.True(registry.TryGetRenderAdapter(assetId, out var foundRender));
+        Assert.Same(adapter1, foundRender);
+        Assert.Equal(1, registry.LookupCount);
+
+        Assert.True(registry.TryGetPickAdapter(assetId, out var foundPick));
+        Assert.Same(adapter1, foundPick);
+
+        IAssetRenderAdapter[] renderSnap1 = registry.GetRenderAdaptersArray();
+        Assert.Same(adapter1, Assert.Single(renderSnap1));
+        Assert.Same(renderSnap1, registry.GetRenderAdaptersArray());
+
+        IAssetPickAdapter[] pickSnap1 = registry.GetPickAdaptersArray();
+        Assert.Same(adapter1, Assert.Single(pickSnap1));
+        Assert.Same(pickSnap1, registry.GetPickAdaptersArray());
+
+        // Re-adding the same instance with pickAdapter: null removes the pick entry without releasing GPU resources.
+        registry.Add(adapter1, pickAdapter: null);
+        Assert.Equal(2, registry.Version);
+        Assert.Equal(0, adapter1.OwnedReleaseCalls);
+        Assert.False(registry.TryGetPickAdapter(assetId, out _));
+        Assert.Empty(registry.GetPickAdaptersArray());
+
+        // Replacing adapter1 with adapter2 releases adapter1 once, tracks adapter2, and invalidates snapshots.
+        registry.Add(adapter2, adapter2);
+        Assert.Equal(3, registry.Version);
+        Assert.Equal(1, adapter1.OwnedReleaseCalls);
+        Assert.Equal(0, adapter2.OwnedReleaseCalls);
+        Assert.Equal(1, adapter2.TrackCalls);
+        Assert.Same(gpuResources, adapter2.LastTrackedRegistry);
+
+        IAssetRenderAdapter[] renderSnap2 = registry.GetRenderAdaptersArray();
+        Assert.NotSame(renderSnap1, renderSnap2);
+        Assert.Same(adapter2, Assert.Single(renderSnap2));
+        Assert.Same(adapter2, Assert.Single(registry.GetPickAdaptersArray()));
+
+        // Identity-checked Remove with stale adapter1 is a no-op.
+        registry.Remove(adapter1);
+        Assert.Equal(3, registry.Version);
+        Assert.Equal(0, adapter2.OwnedReleaseCalls);
+        Assert.True(registry.TryGetRenderAdapter(assetId, out var stillAdapter2));
+        Assert.Same(adapter2, stillAdapter2);
+        Assert.Equal(2, registry.LookupCount);
+        Assert.True(registry.TryGetPickAdapter(assetId, out _));
+
+        // Identity-checked Remove with active adapter2 removes render + pick entries and releases once.
+        registry.Remove(adapter2);
+        Assert.Equal(4, registry.Version);
+        Assert.Equal(1, adapter2.OwnedReleaseCalls);
+        Assert.False(registry.TryGetRenderAdapter(assetId, out _));
+        Assert.Equal(3, registry.LookupCount);
+        Assert.False(registry.TryGetPickAdapter(assetId, out _));
+        Assert.Empty(registry.GetRenderAdaptersArray());
+        Assert.Empty(registry.GetPickAdaptersArray());
+
+        // Remove(uint) removes render + pick entries and releases once.
+        var adapter3 = new TrackingRenderPickAdapter(assetId);
+        registry.Add(adapter3, adapter3);
+        Assert.Equal(5, registry.Version);
+        registry.Remove(assetId);
+        Assert.Equal(6, registry.Version);
+        Assert.Equal(1, adapter3.OwnedReleaseCalls);
+        Assert.Empty(registry.GetRenderAdaptersArray());
+        Assert.Empty(registry.GetPickAdaptersArray());
+
+        // Shared version increment hook advances Version (used by JspAdapterRegistry).
+        registry.IncrementVersion();
+        Assert.Equal(7, registry.Version);
+    }
+
+    [Fact]
+    public void RenderAdapterRegistry_RefreshModelIndexAndRentDependentAdapters_TracksDynamicDependencies()
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new RenderAdapterRegistry(gpuResources);
+
+        uint[] currentIds = [100u];
+        var adapter = new TrackingRenderPickAdapter(0x54000010u, () => currentIds);
+        registry.Add(adapter);
+
+        int count = registry.RentDependentAdapters(100u, 0u, out var rented);
+        try
+        {
+            Assert.Equal(1, count);
+            Assert.Same(adapter, rented[0]);
+        }
+        finally
+        {
+            Array.Clear(rented, 0, count);
+            ArrayPool<IAssetRenderAdapter>.Shared.Return(rented);
+        }
+
+        // Update referenced model IDs and refresh index.
+        currentIds = [200u, 300u];
+        registry.RefreshModelIndex(adapter);
+
+        Assert.Equal(0, registry.RentDependentAdapters(100u, 0u, out var emptyRented));
+        Assert.Null(emptyRented);
+
+        int updatedCount = registry.RentDependentAdapters(200u, 300u, out var updatedRented);
+        try
+        {
+            Assert.Equal(1, updatedCount);
+            Assert.Same(adapter, updatedRented[0]);
+        }
+        finally
+        {
+            Array.Clear(updatedRented, 0, updatedCount);
+            ArrayPool<IAssetRenderAdapter>.Shared.Return(updatedRented);
+        }
+
+        // Refreshing a stale/unregistered instance with the same AssetID must not overwrite the active adapter's index.
+        var staleAdapter = new TrackingRenderPickAdapter(0x54000010u, () => [999u]);
+        registry.RefreshModelIndex(staleAdapter);
+        Assert.Equal(0, registry.RentDependentAdapters(999u, 0u, out var staleRented));
+        Assert.Null(staleRented);
+    }
+
+    [Fact]
+    public void RenderAdapterRegistry_ReleaseGpuResources_IsInvokedOutsideRegistryLocks()
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new RenderAdapterRegistry(gpuResources);
+
+        const uint assetId = 0x54000020u;
+        const uint probeId = 0x54000021u;
+        var probeAdapter = new TrackingRenderPickAdapter(probeId);
+
+        bool RunCrossThreadProbe(out Exception probeException)
+        {
+            Exception captured = null;
+            var probeThread = new Thread(() =>
+            {
+                try
+                {
+                    registry.Add(probeAdapter, probeAdapter);
+                    Assert.True(registry.TryGetRenderAdapter(probeId, out var foundRender));
+                    Assert.Same(probeAdapter, foundRender);
+                    Assert.True(registry.TryGetPickAdapter(probeId, out var foundPick));
+                    Assert.Same(probeAdapter, foundPick);
+                    Assert.Contains(probeAdapter, registry.GetRenderAdaptersArray());
+                    Assert.Contains(probeAdapter, registry.GetPickAdaptersArray());
+                    registry.Remove(probeAdapter);
+                    Assert.False(registry.TryGetRenderAdapter(probeId, out _));
+                    Assert.False(registry.TryGetPickAdapter(probeId, out _));
+                }
+                catch (Exception ex)
+                {
+                    captured = ex;
+                }
+            })
+            {
+                IsBackground = true
+            };
+
+            probeThread.Start();
+            bool joined = probeThread.Join(TimeSpan.FromSeconds(30));
+            probeException = captured;
+            return joined;
+        }
+
+        bool replaceProbeCompleted = false;
+        Exception replaceProbeException = null;
+        var adapter1 = new TrackingRenderPickAdapter(
+            assetId,
+            onRelease: () => replaceProbeCompleted = RunCrossThreadProbe(out replaceProbeException));
+
+        bool removeByAdapterProbeCompleted = false;
+        Exception removeByAdapterProbeException = null;
+        var adapter2 = new TrackingRenderPickAdapter(
+            assetId,
+            onRelease: () => removeByAdapterProbeCompleted = RunCrossThreadProbe(out removeByAdapterProbeException));
+
+        bool removeByIdProbeCompleted = false;
+        Exception removeByIdProbeException = null;
+        var adapter3 = new TrackingRenderPickAdapter(
+            assetId,
+            onRelease: () => removeByIdProbeCompleted = RunCrossThreadProbe(out removeByIdProbeException));
+
+        registry.Add(adapter1, adapter1);
+        registry.Add(adapter2, adapter2);
+        Assert.True(replaceProbeCompleted);
+        Assert.Null(replaceProbeException);
+
+        registry.Remove(adapter2);
+        Assert.True(removeByAdapterProbeCompleted);
+        Assert.Null(removeByAdapterProbeException);
+
+        registry.Add(adapter3, adapter3);
+        registry.Remove(assetId);
+        Assert.True(removeByIdProbeCompleted);
+        Assert.Null(removeByIdProbeException);
+    }
+
+    [Fact]
+    public async Task RenderAdapterRegistry_ConcurrentReadsAndWrites_CompleteWithoutExceptions()
+    {
+        using var gpuResources = new GpuResourceRegistry();
+        var registry = new RenderAdapterRegistry(gpuResources);
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        cts.CancelAfter(TimeSpan.FromSeconds(30));
+
+        Task writer = Task.Run(() =>
+        {
+            for (uint i = 0; i < 400 && !cts.IsCancellationRequested; i++)
+            {
+                uint id = 0x55000000u + (i % 32);
+                uint modelId = 0x56000000u + (i % 8);
+                var adapter = new TrackingRenderPickAdapter(id, () => [modelId]);
+                registry.Add(adapter, (i & 1) == 0 ? adapter : null);
+                registry.RefreshModelIndex(adapter);
+                if ((i % 3) == 0)
+                    registry.Remove(adapter);
+                else if ((i % 5) == 0)
+                    registry.Remove(id);
+            }
+        }, cts.Token);
+
+        Task[] readers = Enumerable.Range(0, 4).Select(readerIndex => Task.Run(() =>
+        {
+            for (uint iter = 0; iter < 500 && !cts.IsCancellationRequested; iter++)
+            {
+                uint id = 0x55000000u + ((iter + (uint)readerIndex) % 32);
+                uint modelId = 0x56000000u + ((iter + (uint)readerIndex) % 8);
+                _ = registry.TryGetRenderAdapter(id, out _);
+                _ = registry.TryGetPickAdapter(id, out _);
+                _ = registry.GetRenderAdaptersArray();
+                _ = registry.GetPickAdaptersArray();
+                int count = registry.RentDependentAdapters(modelId, 0u, out var rented);
+                if (count > 0)
+                {
+                    Array.Clear(rented, 0, count);
+                    ArrayPool<IAssetRenderAdapter>.Shared.Return(rented);
+                }
+            }
+        }, cts.Token)).ToArray();
+
+        await Task.WhenAll(readers.Append(writer));
+        Assert.True(registry.Version > 0);
+        Assert.True(registry.LookupCount > 0);
+    }
+
+    [Fact]
+    public void AssetRenderer_AddToRenderableAssets_TracksAndReleasesTrackedGpuResourceOwnerThroughDirectBridge()
+    {
+        using var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
+        var renderable = new TrackedDirectRenderableAsset(0x57000001u);
+
+        int versionBefore = renderer.RenderAdaptersVersion;
+        renderer.AddToRenderableAssets(renderable);
+
+        Assert.Equal(versionBefore + 1, renderer.RenderAdaptersVersion);
+        Assert.Equal(1, renderable.TrackCalls);
+        Assert.Same(renderer.GpuResources, renderable.LastTrackedRegistry);
+        Assert.Equal(0, renderable.OwnedReleaseCalls);
+
+        renderer.RemoveFromRenderableAssets(renderable);
+        Assert.Equal(versionBefore + 2, renderer.RenderAdaptersVersion);
+        Assert.Equal(1, renderable.OwnedReleaseCalls);
+        Assert.Empty(renderer.GetRenderAdaptersSnapshot());
+    }
 }
