@@ -235,17 +235,17 @@ public class MainFormHardeningTests
             mainForm.SetDockLeftSizeInit(240);
             mainForm.SetDockRightSizeInit(310);
 
-            Assert.Equal(240, GetPrivateField<int>(mainForm, "dockLeftSizeInit"));
-            Assert.Equal(240, GetPrivateField<int>(mainForm, "dockLeftSizeSave"));
-            Assert.Equal(310, GetPrivateField<int>(mainForm, "dockRightSizeInit"));
-            Assert.Equal(310, GetPrivateField<int>(mainForm, "dockRightSizeSave"));
+            Assert.Equal(240, mainForm.DockLeftSizeInit);
+            Assert.Equal(240, mainForm.DockLeftSizeSave);
+            Assert.Equal(310, mainForm.DockRightSizeInit);
+            Assert.Equal(310, mainForm.DockRightSizeSave);
 
             mainForm.SetDockLeftSizeInit(-25);
             mainForm.SetDockRightSizeInit(-80);
-            Assert.Equal(0, GetPrivateField<int>(mainForm, "dockLeftSizeInit"));
-            Assert.Equal(0, GetPrivateField<int>(mainForm, "dockLeftSizeSave"));
-            Assert.Equal(0, GetPrivateField<int>(mainForm, "dockRightSizeInit"));
-            Assert.Equal(0, GetPrivateField<int>(mainForm, "dockRightSizeSave"));
+            Assert.Equal(0, mainForm.DockLeftSizeInit);
+            Assert.Equal(0, mainForm.DockLeftSizeSave);
+            Assert.Equal(0, mainForm.DockRightSizeInit);
+            Assert.Equal(0, mainForm.DockRightSizeSave);
 
             mainForm.SetDockLeftSizeInit(240);
             mainForm.SetDockRightSizeInit(310);
@@ -265,8 +265,8 @@ public class MainFormHardeningTests
 
             // Collapsed panels must not overwrite seeded dock widths with 0.
             mainForm.SaveDockPanelDistances(splitContainer1, new SplitterEventArgs(0, 0, 0, 0));
-            Assert.Equal(240, GetPrivateField<int>(mainForm, "dockLeftSizeSave"));
-            Assert.Equal(310, GetPrivateField<int>(mainForm, "dockRightSizeSave"));
+            Assert.Equal(240, mainForm.DockLeftSizeSave);
+            Assert.Equal(310, mainForm.DockRightSizeSave);
 
             // Expanding panels and moving splitters updates the saved widths.
             splitContainer1.Panel1Collapsed = false;
@@ -281,8 +281,8 @@ public class MainFormHardeningTests
             Assert.True(expectedRight > 0);
 
             mainForm.SaveDockPanelDistances(splitContainer1, new SplitterEventArgs(0, 0, 0, 0));
-            Assert.Equal(expectedLeft, GetPrivateField<int>(mainForm, "dockLeftSizeSave"));
-            Assert.Equal(expectedRight, GetPrivateField<int>(mainForm, "dockRightSizeSave"));
+            Assert.Equal(expectedLeft, mainForm.DockLeftSizeSave);
+            Assert.Equal(expectedRight, mainForm.DockRightSizeSave);
         });
     }
 
@@ -315,32 +315,32 @@ public class MainFormHardeningTests
 
             // MouseUp clears active drag state.
             onMouseDown.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.Left, 1, 12, 14, 0)]);
-            Assert.True(GetPrivateField<bool>(mainForm, "isDraggingTab"));
-            Assert.Equal(new Point(12, 14), GetPrivateField<Point>(mainForm, "dragStartPoint"));
-            Assert.NotEqual(Rectangle.Empty, GetPrivateField<Rectangle>(mainForm, "initialDragRectangle"));
+            Assert.True(mainForm.DockingCoordinator.IsDraggingTab);
+            Assert.Equal(new Point(12, 14), mainForm.DockingCoordinator.DragStartPoint);
+            Assert.NotEqual(Rectangle.Empty, mainForm.DockingCoordinator.InitialDragRectangle);
 
             onMouseUp.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.Left, 1, 12, 14, 0)]);
-            Assert.False(GetPrivateField<bool>(mainForm, "isDraggingTab"));
-            Assert.Equal(Point.Empty, GetPrivateField<Point>(mainForm, "dragStartPoint"));
-            Assert.Equal(Rectangle.Empty, GetPrivateField<Rectangle>(mainForm, "initialDragRectangle"));
+            Assert.False(mainForm.DockingCoordinator.IsDraggingTab);
+            Assert.Equal(Point.Empty, mainForm.DockingCoordinator.DragStartPoint);
+            Assert.Equal(Rectangle.Empty, mainForm.DockingCoordinator.InitialDragRectangle);
 
             // MouseCaptureChanged clears active drag state.
             onMouseDown.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.Left, 1, 16, 18, 0)]);
-            Assert.True(GetPrivateField<bool>(mainForm, "isDraggingTab"));
+            Assert.True(mainForm.DockingCoordinator.IsDraggingTab);
 
             onMouseCaptureChanged.Invoke(tabControlRight, [EventArgs.Empty]);
-            Assert.False(GetPrivateField<bool>(mainForm, "isDraggingTab"));
-            Assert.Equal(Point.Empty, GetPrivateField<Point>(mainForm, "dragStartPoint"));
-            Assert.Equal(Rectangle.Empty, GetPrivateField<Rectangle>(mainForm, "initialDragRectangle"));
+            Assert.False(mainForm.DockingCoordinator.IsDraggingTab);
+            Assert.Equal(Point.Empty, mainForm.DockingCoordinator.DragStartPoint);
+            Assert.Equal(Rectangle.Empty, mainForm.DockingCoordinator.InitialDragRectangle);
 
             // Non-left MouseMove clears stale drag state.
             onMouseDown.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.Left, 1, 20, 22, 0)]);
-            Assert.True(GetPrivateField<bool>(mainForm, "isDraggingTab"));
+            Assert.True(mainForm.DockingCoordinator.IsDraggingTab);
 
             onMouseMove.Invoke(tabControlRight, [new MouseEventArgs(MouseButtons.None, 0, 25, 25, 0)]);
-            Assert.False(GetPrivateField<bool>(mainForm, "isDraggingTab"));
-            Assert.Equal(Point.Empty, GetPrivateField<Point>(mainForm, "dragStartPoint"));
-            Assert.Equal(Rectangle.Empty, GetPrivateField<Rectangle>(mainForm, "initialDragRectangle"));
+            Assert.False(mainForm.DockingCoordinator.IsDraggingTab);
+            Assert.Equal(Point.Empty, mainForm.DockingCoordinator.DragStartPoint);
+            Assert.Equal(Rectangle.Empty, mainForm.DockingCoordinator.InitialDragRectangle);
         });
     }
 

@@ -31,6 +31,7 @@ public partial class MainForm : Form, IViewportHost
     private readonly MainFormAsyncLifecycleCoordinator lifecycleCoordinator = new();
     private ArchiveIoCoordinator ioCoordinator;
     private readonly SettingsAndProjectCoordinator settingsAndProjectCoordinator = new();
+    private MainWindowDockingCoordinator _dockingCoordinator;
     private StatusBarSnapshot? lastStatusBarSnapshot;
     private float uiCursorX;
     private float uiCursorY;
@@ -89,6 +90,7 @@ public partial class MainForm : Form, IViewportHost
         this.textureProvider = textureProvider ?? Program.TextureManager;
         this.archiveSessionsProvider = archiveSessionsProvider ?? (() => ArchiveEditors);
         _viewportInput = new ViewportInputController(new MainFormCursorHost(this));
+        _dockingCoordinator = new MainWindowDockingCoordinator(new MainFormDockHost(this), Win32WindowDragService.Instance);
         InitializeComponent();
         MainFormStartupTeardownCoordinator.RunStartupWithRollback(
             startupSteps:
