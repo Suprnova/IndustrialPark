@@ -39,6 +39,12 @@ namespace IndustrialPark.ArchiveEditors
 
         internal static float ParseLinkFloatParameter(string text) => float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
 
+        internal static Link CreateDefaultLink(GameVersion game, LinkType linkType) =>
+            new(game)
+            {
+                LinkType = linkType,
+            };
+
         internal static void NormalizePastedLink(Link link, GameVersion game, LinkType linkType)
         {
             ArgumentNullException.ThrowIfNull(link);
@@ -64,9 +70,16 @@ namespace IndustrialPark.ArchiveEditors
         internal static Link[] FinalizeLinks(IEnumerable<Link> links, LinkType linkType)
         {
             ArgumentNullException.ThrowIfNull(links);
+            Link[] result = links.ToArray();
+            foreach (Link link in result)
+            {
+                if (link != null)
+                    link.LinkType = linkType;
+            }
+
             if (linkType == LinkType.Timed || linkType == LinkType.TimedRotu)
-                return links.OrderBy(link => link.Time).ToArray();
-            return links.ToArray();
+                return result.OrderBy(link => link.Time).ToArray();
+            return result;
         }
 
         internal static string SerializeLinks(IEnumerable<Link> links)

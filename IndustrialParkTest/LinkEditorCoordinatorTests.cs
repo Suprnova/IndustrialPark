@@ -32,18 +32,58 @@ public class LinkEditorCoordinatorTests
         Assert.False(normal.ShowTimeNumeric);
     }
 
-    [Fact]
-    public void FinalizeLinks_SortsTimedLinksByTimeAndPreservesNormalOrder()
+    [Theory]
+    [InlineData(LinkType.Normal)]
+    [InlineData(LinkType.Timed)]
+    [InlineData(LinkType.Progress)]
+    [InlineData(LinkType.TimedRotu)]
+    public void CreateDefaultLink_SetsLinkTypeAndFormatsToStringPerLinkType(LinkType linkType)
     {
-        var first = new Link(GameVersion.BFBB) { Time = 3.5f };
-        var second = new Link(GameVersion.BFBB) { Time = 1.0f };
-        var third = new Link(GameVersion.BFBB) { Time = 2.0f };
+        Link link = LinkEditorCoordinator.CreateDefaultLink(GameVersion.BFBB, linkType);
+
+        Assert.Equal(GameVersion.BFBB, link.game);
+        Assert.Equal(linkType, link.LinkType);
+        Assert.True(link.Enabled);
+
+        string display = link.ToString();
+        if (linkType == LinkType.Normal)
+        {
+            Assert.StartsWith("Unknown => Unknown => ", display);
+        }
+        else
+        {
+            Assert.StartsWith("0 => Unknown => ", display);
+        }
+
+        if (linkType == LinkType.TimedRotu)
+        {
+            link.Enabled = false;
+            Assert.StartsWith("[DISABLED] 0 => Unknown => ", link.ToString());
+        }
+    }
+
+    [Fact]
+    public void FinalizeLinks_SortsTimedLinksByTimeAndNormalizesLinkTypeForAllTypes()
+    {
+        var first = new Link(GameVersion.BFBB) { Time = 3.5f, LinkType = LinkType.Normal };
+        var second = new Link(GameVersion.BFBB) { Time = 1.0f, LinkType = LinkType.Progress };
+        var third = new Link(GameVersion.BFBB) { Time = 2.0f, LinkType = LinkType.TimedRotu };
 
         var timed = LinkEditorCoordinator.FinalizeLinks([first, second, third], LinkType.Timed);
         Assert.Equal([1.0f, 2.0f, 3.5f], [timed[0].Time, timed[1].Time, timed[2].Time]);
+        Assert.All(timed, link => Assert.Equal(LinkType.Timed, link.LinkType));
+
+        var timedRotu = LinkEditorCoordinator.FinalizeLinks([first, second, third], LinkType.TimedRotu);
+        Assert.Equal([1.0f, 2.0f, 3.5f], [timedRotu[0].Time, timedRotu[1].Time, timedRotu[2].Time]);
+        Assert.All(timedRotu, link => Assert.Equal(LinkType.TimedRotu, link.LinkType));
+
+        var progress = LinkEditorCoordinator.FinalizeLinks([first, second, third], LinkType.Progress);
+        Assert.Equal([3.5f, 1.0f, 2.0f], [progress[0].Time, progress[1].Time, progress[2].Time]);
+        Assert.All(progress, link => Assert.Equal(LinkType.Progress, link.LinkType));
 
         var normal = LinkEditorCoordinator.FinalizeLinks([first, second, third], LinkType.Normal);
         Assert.Equal([3.5f, 1.0f, 2.0f], [normal[0].Time, normal[1].Time, normal[2].Time]);
+        Assert.All(normal, link => Assert.Equal(LinkType.Normal, link.LinkType));
     }
 
     [Fact]

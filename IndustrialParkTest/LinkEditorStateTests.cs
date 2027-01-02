@@ -378,4 +378,79 @@ public class LinkEditorStateTests
             CultureInfo.CurrentCulture = previousCulture;
         }
     }
+
+    [Fact]
+    public void FieldValidationTracking_TracksErrorsClearsAndGatesConfirmation()
+    {
+        var link0 = CreateLink(0x1u);
+        var link1 = CreateLink(0x2u);
+        var state = new LinkEditorState([link0, link1]);
+
+        Assert.False(state.HasInvalidFields);
+        Assert.True(state.CanConfirm);
+        Assert.False(state.TryGetFirstInvalidField(out _));
+
+        // Invalid multi-selection parameter edit blocks confirmation and preserves prior values
+        LinkParameterEditResult badParam = state.ApplyParameterText(
+            2,
+            "not-a-float",
+            isHexMode: false,
+            selectedIndices: [0, 1],
+            parseFloat: _ => throw new FormatException("bad float"));
+        Assert.False(badParam.Succeeded);
+        Assert.True(state.HasInvalidFields);
+        Assert.False(state.CanConfirm);
+        Assert.True(state.IsFieldInvalid(LinkEditorField.Parameter3));
+        Assert.True(state.TryGetFirstInvalidField(out LinkEditorField firstInvalid));
+        Assert.Equal(LinkEditorField.Parameter3, firstInvalid);
+
+        // Adding an earlier field error makes TryGetFirstInvalidField return the topmost invalid field
+        state.MarkFieldInvalid(LinkEditorField.TargetAsset);
+        Assert.True(state.IsFieldInvalid(LinkEditorField.TargetAsset));
+        Assert.True(state.TryGetFirstInvalidField(out firstInvalid));
+        Assert.Equal(LinkEditorField.TargetAsset, firstInvalid);
+
+        // ClearParameterErrors clears only parameter errors and keeps non-parameter errors intact
+        state.ClearParameterErrors();
+        Assert.False(state.IsFieldInvalid(LinkEditorField.Parameter3));
+        Assert.True(state.IsFieldInvalid(LinkEditorField.TargetAsset));
+        Assert.False(state.CanConfirm);
+
+        // Marking TargetAsset valid restores confirmation
+        state.MarkFieldValid(LinkEditorField.TargetAsset);
+        Assert.False(state.HasInvalidFields);
+        Assert.True(state.CanConfirm);
+
+        // Invalid source check / flags edit in multi-selection blocks confirmation until fixed
+        LinkSourceCheckOrFlagsEditResult badFlags = state.ApplySourceCheckOrFlagsText(
+            "bad-flags",
+            LinkType.Progress,
+            selectedIndices: [0, 1],
+            parseFlags: _ => throw new FormatException("bad flags"));
+        Assert.False(badFlags.Succeeded);
+        Assert.True(state.IsFieldInvalid(LinkEditorField.SourceCheckOrFlags));
+        Assert.False(state.CanConfirm);
+
+        LinkSourceCheckOrFlagsEditResult goodFlags = state.ApplySourceCheckOrFlagsText(
+            "9",
+            LinkType.Progress,
+            selectedIndices: [0, 1],
+            parseFlags: int.Parse);
+        Assert.True(goodFlags.Succeeded);
+        Assert.False(state.IsFieldInvalid(LinkEditorField.SourceCheckOrFlags));
+        Assert.True(state.CanConfirm);
+        Assert.Equal(9, link0.Flags);
+        Assert.Equal(9, link1.Flags);
+
+        // Time and ArgumentAsset errors are cleared together by ClearFieldErrors (selection change / clear)
+        state.SetFieldValidity(LinkEditorField.ArgumentAsset, false);
+        state.SetFieldValidity(LinkEditorField.Time, false);
+        Assert.True(state.TryGetFirstInvalidField(out firstInvalid));
+        Assert.Equal(LinkEditorField.Time, firstInvalid);
+
+        state.ClearFieldErrors();
+        Assert.False(state.HasInvalidFields);
+        Assert.True(state.CanConfirm);
+        Assert.False(state.TryGetFirstInvalidField(out _));
+    }
 }

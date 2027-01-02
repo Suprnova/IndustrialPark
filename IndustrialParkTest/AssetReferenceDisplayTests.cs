@@ -462,6 +462,13 @@ public class AssetReferenceDisplayTests
                     list.SelectedIndex = 1;
                     ((Button)editor.Controls.Find("buttonRemove", true).Single()).PerformClick();
                     ((Button)editor.Controls.Find("buttonAdd", true).Single()).PerformClick();
+                    var addedLink = (Link)list.Items[list.Items.Count - 1];
+                    Assert.Equal(linkType, addedLink.LinkType);
+                    if (linkType == LinkType.Normal)
+                        Assert.StartsWith("Unknown => Unknown => ", addedLink.ToString());
+                    else
+                        Assert.StartsWith("0 => Unknown => ", addedLink.ToString());
+
                     if (result == DialogResult.None)
                         editor.Close();
                     else
@@ -486,6 +493,7 @@ public class AssetReferenceDisplayTests
             else
             {
                 Assert.Equal(2, edited.Length);
+                Assert.All(edited, link => Assert.Equal(linkType, link.LinkType));
                 var changed = Assert.Single(edited, link => link.TargetAsset == new AssetID("edited_target"));
                 Assert.Equal(new AssetID("edited_parameter"), changed.Parameter1);
                 Assert.Equal(5, changed.Time);
@@ -493,6 +501,86 @@ public class AssetReferenceDisplayTests
                 Assert.False(changed.Enabled);
                 if (linkType is LinkType.Timed or LinkType.TimedRotu)
                     Assert.Equal(new[] { 0f, 5f }, edited.Select(link => link.Time).ToArray());
+            }
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LinkEditorBlocksOkConfirmationWhileInputIsInvalid(bool fixBeforeConfirm)
+    {
+        RunOnSta(() =>
+        {
+            var original = new Link(GameVersion.BFBB)
+            {
+                LinkType = LinkType.Normal,
+                TargetAsset = "original_target",
+                FloatParameter1 = 1.5f,
+            };
+            Link[] originals = [original];
+            Exception failure = null;
+            using var timer = new System.Windows.Forms.Timer { Interval = 10 };
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                var editor = Application.OpenForms.OfType<LinkEditor>().Single();
+                editor.Location = new Point(-20000, -20000);
+                try
+                {
+                    var list = (ListBox)editor.Controls.Find("listBoxLinks", true).Single();
+                    list.SelectedIndex = 0;
+
+                    var assetMode = (CheckBox)editor.Controls.Find("checkBoxHex", true).Single();
+                    assetMode.Checked = false;
+
+                    var param1 = (TextBox)editor.Controls.Find("textBox1", true).Single();
+                    var okButton = (Button)editor.Controls.Find("buttonOK", true).Single();
+                    var cancelButton = (Button)editor.Controls.Find("buttonCancel", true).Single();
+
+                    param1.Text = "not-a-float";
+                    Assert.Equal(Color.Red, param1.BackColor);
+
+                    okButton.PerformClick();
+
+                    Assert.True(editor.Visible);
+                    Assert.Equal(DialogResult.None, editor.DialogResult);
+                    Assert.Equal("not-a-float", param1.Text);
+                    Assert.Same(param1, editor.ActiveControl);
+
+                    if (fixBeforeConfirm)
+                    {
+                        param1.Text = "2.5";
+                        okButton.PerformClick();
+                    }
+                    else
+                    {
+                        cancelButton.PerformClick();
+                    }
+                }
+                catch (Exception exception)
+                {
+                    failure = exception;
+                    editor.Close();
+                }
+            };
+            timer.Start();
+
+            Link[] edited = LinkEditor.GetLinks(GameVersion.BFBB, originals, LinkType.Normal, 0);
+
+            if (failure != null)
+                ExceptionDispatchInfo.Capture(failure).Throw();
+
+            if (fixBeforeConfirm)
+            {
+                Assert.NotNull(edited);
+                Link resultLink = Assert.Single(edited);
+                Assert.Equal(LinkType.Normal, resultLink.LinkType);
+                Assert.Equal(2.5f, resultLink.FloatParameter1);
+            }
+            else
+            {
+                Assert.Null(edited);
             }
         });
     }

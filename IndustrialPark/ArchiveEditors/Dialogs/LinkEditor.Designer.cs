@@ -1,4 +1,4 @@
-﻿namespace IndustrialPark.ArchiveEditors
+namespace IndustrialPark.ArchiveEditors
 {
     partial class LinkEditor
     {
@@ -169,7 +169,6 @@
             // buttonOK
             // 
             buttonOK.Anchor = System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right;
-            buttonOK.DialogResult = System.Windows.Forms.DialogResult.OK;
             buttonOK.Location = new System.Drawing.Point(336, 377);
             buttonOK.Name = "buttonOK";
             buttonOK.Size = new System.Drawing.Size(112, 23);

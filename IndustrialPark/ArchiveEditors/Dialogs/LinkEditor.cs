@@ -176,7 +176,7 @@ namespace IndustrialPark.ArchiveEditors
             listBoxLinks.BeginUpdate();
             try
             {
-                var newLink = new Link(game);
+                var newLink = LinkEditorCoordinator.CreateDefaultLink(game, linkType);
                 state.Links.Add(newLink);
                 listBoxLinks.Items.Add(newLink);
                 listBoxLinks.SelectedIndices.Clear();
@@ -278,6 +278,8 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (ListBoxShouldUpdate)
             {
+                state.ClearFieldErrors();
+
                 if (listBoxLinks.SelectedItems.Count == 1)
                 {
                     if (!groupBoxEventData.Enabled)
@@ -358,9 +360,33 @@ namespace IndustrialPark.ArchiveEditors
             }
         }
 
+        private Control GetControlForField(LinkEditorField field) => field switch
+        {
+            LinkEditorField.Time => numericUpDownTime,
+            LinkEditorField.TargetAsset => textBoxTargetAsset,
+            LinkEditorField.ArgumentAsset => textBoxArgumentAsset,
+            LinkEditorField.SourceCheckOrFlags => textBoxSourceCheckOrFlags,
+            LinkEditorField.Parameter1 => textBox1,
+            LinkEditorField.Parameter2 => textBox2,
+            LinkEditorField.Parameter3 => textBox3,
+            LinkEditorField.Parameter4 => textBox4,
+            _ => null,
+        };
+
         private void buttonCancel_Click(object sender, EventArgs e) => Close();
 
-        private void buttonOK_Click(object sender, EventArgs e) => Close();
+        private void buttonOK_Click(object sender, EventArgs e)
+        {
+            if (state.TryGetFirstInvalidField(out LinkEditorField invalidField))
+            {
+                DialogResult = DialogResult.None;
+                GetControlForField(invalidField)?.Focus();
+                return;
+            }
+
+            DialogResult = DialogResult.OK;
+            Close();
+        }
 
         private void SetListBoxUpdate()
         {

@@ -25,11 +25,18 @@ namespace IndustrialPark.ArchiveEditors
             }
             else
             {
-                ResetReferenceDisplay(textBox1);
-                ResetReferenceDisplay(textBox2);
-                ResetReferenceDisplay(textBox3);
-                ResetReferenceDisplay(textBox4);
+                ResetParameterReferenceDisplay(textBox1, LinkEditorField.Parameter1);
+                ResetParameterReferenceDisplay(textBox2, LinkEditorField.Parameter2);
+                ResetParameterReferenceDisplay(textBox3, LinkEditorField.Parameter3);
+                ResetParameterReferenceDisplay(textBox4, LinkEditorField.Parameter4);
             }
+        }
+
+        private void ResetParameterReferenceDisplay(TextBox textBox, LinkEditorField field)
+        {
+            ResetReferenceDisplay(textBox);
+            if (state.IsFieldInvalid(field))
+                textBox.BackColor = Color.Red;
         }
 
         private void UpdateReferenceColor(TextBox textBox)
@@ -39,7 +46,7 @@ namespace IndustrialPark.ArchiveEditors
             {
                 UpdateReferenceColor(textBox, GetAssetID(textBox.Text));
             }
-            catch (Exception ex) when (ex is FormatException or OverflowException)
+            catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentOutOfRangeException)
             {
                 textBox.BackColor = Color.Red;
             }
@@ -100,11 +107,13 @@ namespace IndustrialPark.ArchiveEditors
                     AssetID targetAsset = GetAssetID(textBoxTargetAsset.Text);
                     foreach (int i in listBoxLinks.SelectedIndices)
                         ((Link)listBoxLinks.Items[i]).TargetAsset = targetAsset;
+                    state.SetFieldValidity(LinkEditorField.TargetAsset, true);
                     SetListBoxUpdate();
                     UpdateReferenceColor(textBoxTargetAsset, targetAsset);
                 }
                 catch
                 {
+                    state.SetFieldValidity(LinkEditorField.TargetAsset, false);
                     textBoxTargetAsset.BackColor = Color.Red;
                 }
             }
@@ -121,10 +130,12 @@ namespace IndustrialPark.ArchiveEditors
                     AssetID argumentAsset = GetAssetID(textBoxArgumentAsset.Text);
                     foreach (int i in listBoxLinks.SelectedIndices)
                         ((Link)listBoxLinks.Items[i]).ArgumentAsset = argumentAsset;
+                    state.SetFieldValidity(LinkEditorField.ArgumentAsset, true);
                     UpdateReferenceColor(textBoxArgumentAsset, argumentAsset);
                 }
                 catch
                 {
+                    state.SetFieldValidity(LinkEditorField.ArgumentAsset, false);
                     textBoxArgumentAsset.BackColor = Color.Red;
                 }
             }
@@ -158,10 +169,12 @@ namespace IndustrialPark.ArchiveEditors
                 {
                     foreach (int i in listBoxLinks.SelectedIndices)
                         ((Link)listBoxLinks.Items[i]).Time = (float)numericUpDownTime.Value;
+                    state.SetFieldValidity(LinkEditorField.Time, true);
                     SetListBoxUpdate();
                 }
                 catch
                 {
+                    state.SetFieldValidity(LinkEditorField.Time, false);
                     numericUpDownTime.BackColor = Color.Red;
                 }
             }
@@ -169,6 +182,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void textBoxTargetAsset_Leave(object sender, EventArgs e)
         {
+            if (state.IsFieldInvalid(LinkEditorField.TargetAsset))
+                return;
+
             if (listBoxLinks.SelectedItems.Count == 1)
             {
                 using (BeginUiMutation())
@@ -179,6 +195,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void textBoxArgumentAsset_Leave(object sender, EventArgs e)
         {
+            if (state.IsFieldInvalid(LinkEditorField.ArgumentAsset))
+                return;
+
             if (listBoxLinks.SelectedItems.Count == 1)
             {
                 using (BeginUiMutation())
@@ -189,6 +208,9 @@ namespace IndustrialPark.ArchiveEditors
 
         private void textBoxSourceCheck_Leave(object sender, EventArgs e)
         {
+            if (state.IsFieldInvalid(LinkEditorField.SourceCheckOrFlags))
+                return;
+
             if (listBoxLinks.SelectedItems.Count == 1 && linkType == LinkType.Normal)
             {
                 using (BeginUiMutation())
@@ -201,6 +223,8 @@ namespace IndustrialPark.ArchiveEditors
         {
             if (listBoxLinks.SelectedIndex < 0 || listBoxLinks.SelectedItem is not Link assetEvent)
                 return;
+
+            state.ClearParameterErrors();
 
             using (BeginUiMutation())
             {
@@ -246,9 +270,51 @@ namespace IndustrialPark.ArchiveEditors
 
         private void textBox4_TextChanged(object sender, EventArgs e) => HandleParameterTextChanged(3, textBox4);
 
+        private bool TryGetParameterIndex(TextBox textBox, out int parameterIndex)
+        {
+            if (ReferenceEquals(textBox, textBox1))
+            {
+                parameterIndex = 0;
+                return true;
+            }
+            if (ReferenceEquals(textBox, textBox2))
+            {
+                parameterIndex = 1;
+                return true;
+            }
+            if (ReferenceEquals(textBox, textBox3))
+            {
+                parameterIndex = 2;
+                return true;
+            }
+            if (ReferenceEquals(textBox, textBox4))
+            {
+                parameterIndex = 3;
+                return true;
+            }
+
+            parameterIndex = -1;
+            return false;
+        }
+
         private void textBox_Leave(object sender, EventArgs e)
         {
-            checkBoxHex_CheckedChanged(null, null);
+            if (sender is not TextBox textBox || !TryGetParameterIndex(textBox, out int parameterIndex))
+                return;
+
+            if (state.IsFieldInvalid(LinkEditorState.GetParameterField(parameterIndex)))
+                return;
+
+            if (listBoxLinks.SelectedItems.Count != 1 || listBoxLinks.SelectedItem is not Link assetEvent)
+                return;
+
+            using (BeginUiMutation())
+                textBox.Text = LinkEditorState.FormatParameterText(assetEvent, parameterIndex, checkBoxHex.Checked, GetAssetName);
+
+            if (checkBoxHex.Checked)
+                UpdateReferenceColor(textBox);
+            else
+                ResetReferenceDisplay(textBox);
         }
 
         private void enabledcheckBox_CheckedChanged(object sender, EventArgs e)
