@@ -46,7 +46,7 @@ public class AssetPropertyCollectionEditor : UITypeEditor
 
         var editorService = provider?.GetService(typeof(ICollectionEditorService)) as ICollectionEditorService;
         Platform? platform = CollectionEditorContextResolver.ResolvePlatform(context?.Instance, provider);
-        FormatProfile formatProfile = CollectionEditorContextResolver.ResolveFormatProfile(context?.Instance);
+        FormatProfile formatProfile = CollectionEditorContextResolver.ResolveFormatProfile(context?.Instance, context?.PropertyDescriptor);
         var owner = provider?.GetService(typeof(System.Windows.Forms.IWin32Window)) as System.Windows.Forms.IWin32Window
             ?? provider as System.Windows.Forms.IWin32Window;
         Func<GameVersion, Type, Array, AssetPropertyCollectionOptionsAttribute, Array> openEditor =

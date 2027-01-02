@@ -3,6 +3,7 @@ using EvilHop.Serialization;
 using IndustrialPark.ArchiveEditors;
 using IndustrialPark.Archives;
 using System;
+using System.ComponentModel;
 
 namespace IndustrialPark.Assets;
 
@@ -63,7 +64,7 @@ internal static class CollectionEditorContextResolver
         return null;
     }
 
-    internal static FormatProfile ResolveFormatProfile(object instance)
+    internal static FormatProfile ResolveFormatProfile(object instance, PropertyDescriptor propertyDescriptor = null)
     {
         if (instance is DynamicTypeDescriptor dtd && dtd.FormatProfile != null)
             return dtd.FormatProfile;
@@ -78,8 +79,11 @@ internal static class CollectionEditorContextResolver
         }
 
         object target = MultiTargetEditorHelper.UnwrapTarget(instance);
-        if (target is AssetHost host)
+        if (target is AssetHost host && host.FormatProfile != null)
             return host.FormatProfile;
+
+        if (propertyDescriptor is FormatProfilePropertyDescriptor profileProp)
+            return profileProp.FormatProfile;
 
         return null;
     }

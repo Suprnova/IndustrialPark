@@ -64,7 +64,7 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
             static (key, attrs) => BuildInterfaceProperties(key.InterfaceType, key.OwnerComponentType, attrs),
             attributes);
 
-        return HideMissingFields(currentCache, baseProperties, ownerComponentType, context?.Instance);
+        return HideMissingFields(currentCache, baseProperties, ownerComponentType, context);
     }
 
     /// <summary>
@@ -74,9 +74,9 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
         ConverterCache currentCache,
         PropertyDescriptorCollection baseProperties,
         Type ownerComponentType,
-        object instance)
+        ITypeDescriptorContext context)
     {
-        FrozenSet<string> hiddenProperties = GetHiddenPhysicalProperties(ownerComponentType, instance);
+        FrozenSet<string> hiddenProperties = GetHiddenPhysicalProperties(ownerComponentType, context);
         if (hiddenProperties.Count == 0)
             return baseProperties;
 
@@ -85,8 +85,9 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
             static key => FilterProperties(key.BaseProperties, key.HiddenProperties));
     }
 
-    private static FrozenSet<string> GetHiddenPhysicalProperties(Type ownerComponentType, object instance)
+    private static FrozenSet<string> GetHiddenPhysicalProperties(Type ownerComponentType, ITypeDescriptorContext context)
     {
+        object instance = context?.Instance;
         if (instance is DynamicTypeDescriptor singleDescriptor)
         {
             Type effectiveOwnerType = singleDescriptor.Component?.GetType() ?? ownerComponentType;
@@ -95,18 +96,39 @@ public sealed class EvilHopPhysicalTypeConverter : ExpandableObjectConverter
 
         if (instance is object[] selected)
         {
+            bool foundDescriptor = false;
             FrozenSet<string> hidden = FrozenSet<string>.Empty;
             for (int i = 0; i < selected.Length; i++)
             {
                 if (selected[i] is DynamicTypeDescriptor descriptor)
                 {
+                    foundDescriptor = true;
                     Type itemOwnerType = descriptor.Component?.GetType() ?? ownerComponentType;
                     FrozenSet<string> itemHidden = FormatProfileFieldPolicy.GetHiddenPhysicalProperties(itemOwnerType, descriptor.FormatProfile);
                     hidden = FormatProfileFieldPolicy.CombineHiddenProperties(hidden, itemHidden);
                 }
             }
 
-            return hidden;
+            if (foundDescriptor)
+                return hidden;
+        }
+
+        if (context?.PropertyDescriptor is FormatProfilePropertyDescriptor profileProp)
+        {
+            if (profileProp.MultiProfiles != null)
+            {
+                FrozenSet<string> hidden = FrozenSet<string>.Empty;
+                EvilHop.Serialization.FormatProfile[] profiles = profileProp.MultiProfiles;
+                for (int i = 0; i < profiles.Length; i++)
+                {
+                    FrozenSet<string> itemHidden = FormatProfileFieldPolicy.GetHiddenPhysicalProperties(ownerComponentType, profiles[i]);
+                    hidden = FormatProfileFieldPolicy.CombineHiddenProperties(hidden, itemHidden);
+                }
+
+                return hidden;
+            }
+
+            return FormatProfileFieldPolicy.GetHiddenPhysicalProperties(ownerComponentType, profileProp.FormatProfile);
         }
 
         return FrozenSet<string>.Empty;
