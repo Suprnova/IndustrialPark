@@ -208,7 +208,7 @@ public partial class InternalAssetEditor
                 };
         }
 
-        AddBakeTool("Bake Rotation", Resources.BakeRotationDescription, "bake rotation", host => AssetEditorActionCoordinator.ApplyHostBakeRotation(host));
-        AddBakeTool("Bake Scale", Resources.BakeScaleDescription, "bake scale", host => AssetEditorActionCoordinator.ApplyHostBakeScale(host));
+        AddBakeTool("Bake Rotation", Resources.BakeRotationDescription, "bake rotation", host => AssetEditorActionCoordinator.ApplyHostBakeRotation(host, archiveEditor?.archive?.Host));
+        AddBakeTool("Bake Scale", Resources.BakeScaleDescription, "bake scale", host => AssetEditorActionCoordinator.ApplyHostBakeScale(host, archiveEditor?.archive?.Host));
     }
 }

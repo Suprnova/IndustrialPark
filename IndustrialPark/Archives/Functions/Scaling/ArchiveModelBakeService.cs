@@ -113,6 +113,52 @@ public static class ArchiveModelBakeService
         return legacyOrPromotedHost;
     }
 
+    public static bool TryResolveBakeScaleTargetArchive(uint modelAssetId, IArchiveHost host, out Archive modelArchive)
+    {
+        host ??= ArchiveHostDefaults.Current;
+        modelArchive = null;
+        int count = 0;
+
+        foreach (var archive in host.Workspace.OpenArchives)
+        {
+            if (archive != null && archive.TryGetHost(modelAssetId, out AssetHost candidate) && IsBakeableModelHost(candidate))
+            {
+                modelArchive = archive;
+                count++;
+                if (count > 1)
+                {
+                    modelArchive = null;
+                    return false;
+                }
+            }
+        }
+
+        return count == 1;
+    }
+
+    public static bool TryResolveBakeRotationTargetArchive(uint modelAssetId, IArchiveHost host, out Archive modelArchive)
+    {
+        host ??= ArchiveHostDefaults.Current;
+        modelArchive = null;
+        int count = 0;
+
+        foreach (var archive in host.Workspace.OpenArchives)
+        {
+            if (archive != null && archive.TryGetAsset(modelAssetId, out AssetMODL _))
+            {
+                modelArchive = archive;
+                count++;
+                if (count > 1)
+                {
+                    modelArchive = null;
+                    return false;
+                }
+            }
+        }
+
+        return count == 1;
+    }
+
     public static uint ApplyBakeScale(string assetName, uint modelAssetId, Vector3 scale, IArchiveHost host = null)
     {
         host ??= ArchiveHostDefaults.Current;
@@ -208,16 +254,21 @@ public static class ArchiveModelBakeService
 
             var layerIndex = archive.GetLayerFromAssetID(model.assetID);
 
-            var newHost = archive.AddNewAssetHost(record, layerIndex);
+            var newHost = Archive.CreateAssetHostForStorage(
+                record,
+                archive.Game,
+                archive.Platform,
+                testBuild: false,
+                out _,
+                archive.FormatProfile);
             if (newHost.IsEvilHopBacked && newHost.TryGetEvilHopAsset(out ModelInfoAsset evilMinf))
-            {
                 ApplyScaleToModelInfoAsset(evilMinf, scale);
-                newHost.NotifyAssetChanged(false);
-            }
             else if (newHost.LegacyAsset is AssetMODL modl)
                 modl.ApplyScale(scale);
             else if (newHost.LegacyAsset is IAssetWithModel withModel)
                 withModel.ApplyScale(scale);
+
+            archive.AddNewAssetHost(newHost, layerIndex);
         }
 
         return newAssetId;
@@ -302,8 +353,30 @@ public static class ArchiveModelBakeService
 
             var layerIndex = archive.GetLayerFromAssetID(model.assetID);
 
-            var newModel = (AssetMODL)archive.AddNewAsset(record, layerIndex);
-            newModel.ApplyRotation(yaw, pitch, roll);
+            var newHost = Archive.CreateAssetHostForStorage(
+                record,
+                archive.Game,
+                archive.Platform,
+                testBuild: false,
+                out _,
+                archive.FormatProfile);
+            if (newHost.LegacyAsset is AssetMODL newModel)
+                newModel.ApplyRotation(yaw, pitch, roll);
+            else if (newHost.AssetType == AssetType.Model && record.Data.Length > 0)
+            {
+                var tempModl = new AssetMODL(newAssetName, record.Data);
+                tempModl.ApplyRotation(yaw, pitch, roll);
+                record = record with { Data = tempModl.Data, FileSize = tempModl.Data.Length };
+                newHost = Archive.CreateAssetHostForStorage(
+                    record,
+                    archive.Game,
+                    archive.Platform,
+                    testBuild: false,
+                    out _,
+                    archive.FormatProfile);
+            }
+
+            archive.AddNewAssetHost(newHost, layerIndex);
         }
 
         return newAssetId;

@@ -96,11 +96,49 @@ public interface IUndoTransactionHost
     object GetTransactionOwner(AssetHost host) =>
         host?.LegacyAsset != null ? GetTransactionOwner(host.LegacyAsset) : null;
 
+    object GetTransactionOwner(Archive archive) => null;
+
     void BeginTransaction(object owner);
 
     void EndTransaction(object owner);
 
+    IDisposable BeginMultiArchiveTransactionScope(IEnumerable<object> owners)
+    {
+        if (owners == null)
+            return null;
+
+        object firstOwner = null;
+        foreach (var owner in owners)
+        {
+            if (owner != null)
+            {
+                firstOwner = owner;
+                break;
+            }
+        }
+
+        if (firstOwner == null)
+            return null;
+
+        BeginTransaction(firstOwner);
+        return new SingleOwnerTransactionScope(this, firstOwner);
+    }
+
     void AddActionToTransaction(object owner, IReversibleAction action);
+
+    private sealed class SingleOwnerTransactionScope(IUndoTransactionHost host, object owner) : IDisposable
+    {
+        private bool disposed;
+
+        public void Dispose()
+        {
+            if (disposed)
+                return;
+
+            disposed = true;
+            host.EndTransaction(owner);
+        }
+    }
 }
 
 public interface IResourcePathProvider
