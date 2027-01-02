@@ -230,6 +230,7 @@ public class SceneStateFogAndSettingsTests
         Assert.Null(assembly.GetType("IndustrialPark.EntityRenderAdapter"));
 
         // 2. Retired legacy codecs are removed from IndustrialPark assembly.
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetANIM_V1"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetMINF"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetCAM"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetFOG"));

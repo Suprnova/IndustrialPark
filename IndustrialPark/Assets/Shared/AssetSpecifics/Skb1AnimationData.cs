@@ -1,9 +1,8 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing.Design;
-using System.Linq;
-using IndustrialPark.Other;
 using IndustrialPark.AssetEditors;
+using IndustrialPark.Other;
 
 namespace IndustrialPark.Assets
 {
@@ -45,10 +44,8 @@ namespace IndustrialPark.Assets
         }
     }
 
-    public class AssetANIM_V1 : Asset
+    public class Skb1AnimationData : GenericAssetDataContainer
     {
-        public override string AssetInfo => $"{(float)Times.Last():F3} seconds";
-
         private const string categoryName = "Animation";
 
         [Category(categoryName)]
@@ -68,19 +65,14 @@ namespace IndustrialPark.Assets
         [Category(categoryName), Editor(typeof(AssetPropertyCollectionEditor), typeof(UITypeEditor))]
         public short[][] Offsets { get; set; }
 
-        public AssetANIM_V1() : base("", AssetType.Animation)
+        public Skb1AnimationData()
         {
             KeyFrames = new AssetANIM_KeyFrame[0];
             Times = new AssetSingle[0];
             Offsets = new short[0][];
         }
 
-        public AssetANIM_V1(EndianReader reader) : base("", AssetType.Animation)
-        {
-            ReadAnim(reader);
-        }
-
-        public AssetANIM_V1(AssetRecord record, EndianReader reader) : base(record)
+        public Skb1AnimationData(EndianReader reader)
         {
             ReadAnim(reader);
         }
@@ -118,6 +110,7 @@ namespace IndustrialPark.Assets
         }
 
         public override bool HasReference(uint assetID) => false;
+
         public override void Serialize(EndianWriter writer)
         {
             writer.WriteMagic("SKB1");
