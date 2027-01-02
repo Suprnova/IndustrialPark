@@ -273,7 +273,7 @@ namespace IndustrialPark.Assets
         public AssetSingle TranslateX { get; set; }
         public AssetSingle TranslateY { get; set; }
         public AssetSingle TranslateZ { get; set; }
-        public AssetANIM_V1 Animation { get; set; }
+        public Skb1AnimationData Animation { get; set; }
         public byte[] UnknownBytes { get; set; }
 
         public CutsceneDataAnimation(EndianReader reader, int chunkSize)
@@ -285,7 +285,7 @@ namespace IndustrialPark.Assets
             TranslateX = reader.ReadSingle();
             TranslateY = reader.ReadSingle();
             TranslateZ = reader.ReadSingle();
-            Animation = new AssetANIM_V1(reader);
+            Animation = new Skb1AnimationData(reader);
             var unkBytes = new List<byte>();
             while (reader.BaseStream.Position < start + chunkSize)
                 unkBytes.Add(reader.ReadByte());
@@ -298,8 +298,16 @@ namespace IndustrialPark.Assets
             writer.Write(TranslateX);
             writer.Write(TranslateY);
             writer.Write(TranslateZ);
+            bool previousPad = Animation.Pad;
             Animation.Pad = false;
-            Animation.Serialize(writer);
+            try
+            {
+                Animation.Serialize(writer);
+            }
+            finally
+            {
+                Animation.Pad = previousPad;
+            }
             foreach (byte b in UnknownBytes)
                 writer.Write(b);
         }
@@ -308,7 +316,16 @@ namespace IndustrialPark.Assets
         {
             using (var writer = EndianIO.CreateWriter(endianness))
             {
-                Animation.Serialize(writer);
+                bool previousPad = Animation.Pad;
+                Animation.Pad = true;
+                try
+                {
+                    Animation.Serialize(writer);
+                }
+                finally
+                {
+                    Animation.Pad = previousPad;
+                }
                 return writer.ToArray();
             }
         }
@@ -316,7 +333,7 @@ namespace IndustrialPark.Assets
         protected override void SetData(byte[] data)
         {
             using (var reader = EndianIO.CreateReader(data, endianness))
-                Animation = new AssetANIM_V1(reader);
+                Animation = new Skb1AnimationData(reader);
         }
     }
 
@@ -329,7 +346,7 @@ namespace IndustrialPark.Assets
         public AssetSingle PositionY { get; set; }
         public AssetSingle PositionZ { get; set; }
         public (float, float)[] Frames { get; set; }
-        public AssetANIM_V1 Animation { get; set; }
+        public Skb1AnimationData Animation { get; set; }
         public byte[] UnknownBytes { get; set; }
 
         public CutsceneDataCameraScooby(EndianReader reader, int chunkSize)
@@ -345,7 +362,7 @@ namespace IndustrialPark.Assets
             Frames = new (float, float)[reader.RequireEntries(numFrames, 8)];
             for (int i = 0; i < Frames.Length; i++)
                 Frames[i] = (reader.ReadSingle(), reader.ReadSingle());
-            Animation = new AssetANIM_V1(reader);
+            Animation = new Skb1AnimationData(reader);
             var unkBytes = new List<byte>();
             while (reader.BaseStream.Position < start + chunkSize)
                 unkBytes.Add(reader.ReadByte());
@@ -364,8 +381,16 @@ namespace IndustrialPark.Assets
                 writer.Write(Frames[i].Item1);
                 writer.Write(Frames[i].Item2);
             }
+            bool previousPad = Animation.Pad;
             Animation.Pad = false;
-            Animation.Serialize(writer);
+            try
+            {
+                Animation.Serialize(writer);
+            }
+            finally
+            {
+                Animation.Pad = previousPad;
+            }
             foreach (byte b in UnknownBytes)
                 writer.Write(b);
         }
@@ -374,7 +399,16 @@ namespace IndustrialPark.Assets
         {
             using (var writer = EndianIO.CreateWriter(endianness))
             {
-                Animation.Serialize(writer);
+                bool previousPad = Animation.Pad;
+                Animation.Pad = true;
+                try
+                {
+                    Animation.Serialize(writer);
+                }
+                finally
+                {
+                    Animation.Pad = previousPad;
+                }
                 return writer.ToArray();
             }
         }
@@ -382,7 +416,7 @@ namespace IndustrialPark.Assets
         protected override void SetData(byte[] data)
         {
             using (var reader = EndianIO.CreateReader(data, endianness))
-                Animation = new AssetANIM_V1(reader);
+                Animation = new Skb1AnimationData(reader);
         }
     }
 

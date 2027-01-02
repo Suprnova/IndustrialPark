@@ -75,7 +75,7 @@ public sealed class OpenArchiveReferenceIndex
                     if (openHost == null)
                         continue;
 
-                    if (openHost.LegacyAsset is AssetANIM_V1)
+                    if (openHost.AssetType == AssetType.Animation)
                         continue;
 
                     if (openHost.LegacyAsset is AssetCSN or AssetJSP_INFO)
@@ -112,7 +112,7 @@ public sealed class OpenArchiveReferenceIndex
                 if (openHost == null)
                     continue;
 
-                if (openHost.LegacyAsset is AssetANIM_V1)
+                if (openHost.AssetType == AssetType.Animation)
                     continue;
 
                 if (openHost.LegacyAsset is AssetCSN or AssetJSP_INFO)

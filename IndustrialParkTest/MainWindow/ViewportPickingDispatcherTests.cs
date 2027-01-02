@@ -173,32 +173,32 @@ public class ViewportPickingDispatcherTests
     }
 
     [Fact]
-    public void TryGetClickedHost_DoesNotSkipLegacyNonPositionableAssets_AssetFOG_And_AssetCSN()
+    public void TryGetClickedHost_DoesNotSkipLegacyNonPositionableAssets_AssetSound_And_AssetCSN()
     {
-        var fog = (AssetANIM_V1)RuntimeHelpers.GetUninitializedObject(typeof(AssetANIM_V1));
-        fog.assetID = 0x20000001u;
-        fog.assetType = AssetType.Animation;
-        fog.assetName = "TEST_ANIM";
+        var sound = (AssetSound)RuntimeHelpers.GetUninitializedObject(typeof(AssetSound));
+        sound.assetID = 0x20000001u;
+        sound.assetType = AssetType.Sound;
+        sound.assetName = "TEST_SOUND";
         var csn = (AssetCSN)RuntimeHelpers.GetUninitializedObject(typeof(AssetCSN));
         csn.assetID = 0x20000002u;
         csn.assetType = AssetType.Cutscene;
         csn.assetName = "TEST_CSN";
 
-        Assert.False(fog is IPositionableAsset);
+        Assert.False(sound is IPositionableAsset);
         Assert.False(csn is IPositionableAsset);
 
-        AssetHost fogHost = AssetHost.FromLegacy(fog, Platform.GameCube);
+        AssetHost soundHost = AssetHost.FromLegacy(sound, Platform.GameCube);
         AssetHost csnHost = AssetHost.FromLegacy(csn, Platform.GameCube);
 
         var distances = new Dictionary<uint, float?>
         {
-            [fog.assetID] = 8.0f,
+            [sound.assetID] = 8.0f,
             [csn.assetID] = 3.5f
         };
         var factory = new StubPickAdapterFactory(host =>
             new StubTargetPickAdapter(host.AssetID, host.LegacyAsset, distances[host.AssetID]));
         var assetRenderer = new AssetRenderer(new HeadlessRenderContext(), findWhoTargets: null, adapterFactory: factory);
-        assetRenderer.AddHostToRenderable(fogHost);
+        assetRenderer.AddHostToRenderable(soundHost);
         assetRenderer.AddHostToRenderable(csnHost);
 
         // Nearest is AssetCSN
@@ -215,37 +215,37 @@ public class ViewportPickingDispatcherTests
         Assert.Null(csnClickedHost);
         Assert.Same(csn, csnLegacy);
 
-        // Removing CSN leaves AssetFOG pickable
+        // Removing CSN leaves AssetSound pickable
         assetRenderer.RemoveHostFromRenderable(csnHost);
-        bool fogHit = assetRenderer.TryGetClickedHost(
+        bool soundHit = assetRenderer.TryGetClickedHost(
             null,
             new Ray(Vector3.Zero, Vector3.UnitZ),
             selectionFilter: null,
-            out uint fogId,
-            out AssetHost fogClickedHost,
-            out Asset fogLegacy);
+            out uint soundId,
+            out AssetHost soundClickedHost,
+            out Asset soundLegacy);
 
-        Assert.True(fogHit);
-        Assert.Equal(fog.assetID, fogId);
-        Assert.Null(fogClickedHost);
-        Assert.Same(fog, fogLegacy);
+        Assert.True(soundHit);
+        Assert.Equal(sound.assetID, soundId);
+        Assert.Null(soundClickedHost);
+        Assert.Same(sound, soundLegacy);
     }
 
     [Fact]
     public void DispatchClickSelection_LegacyNonHostFallback_PrefersAssetOverId_AndFallsBackToIdWhenLegacyAssetNull()
     {
         const uint sharedId = 0x30000001u;
-        var fog1 = (AssetANIM_V1)RuntimeHelpers.GetUninitializedObject(typeof(AssetANIM_V1));
-        fog1.assetID = sharedId;
-        fog1.assetType = AssetType.Animation;
-        fog1.assetName = "DUP_ANIM_1";
-        var fog2 = (AssetANIM_V1)RuntimeHelpers.GetUninitializedObject(typeof(AssetANIM_V1));
-        fog2.assetID = sharedId;
-        fog2.assetType = AssetType.Animation;
-        fog2.assetName = "DUP_ANIM_2";
+        var sound1 = (AssetSound)RuntimeHelpers.GetUninitializedObject(typeof(AssetSound));
+        sound1.assetID = sharedId;
+        sound1.assetType = AssetType.Sound;
+        sound1.assetName = "DUP_SOUND_1";
+        var sound2 = (AssetSound)RuntimeHelpers.GetUninitializedObject(typeof(AssetSound));
+        sound2.assetID = sharedId;
+        sound2.assetType = AssetType.Sound;
+        sound2.assetName = "DUP_SOUND_2";
 
-        AssetHost host1 = AssetHost.FromLegacy(fog1, Platform.GameCube);
-        AssetHost host2 = AssetHost.FromLegacy(fog2, Platform.GameCube);
+        AssetHost host1 = AssetHost.FromLegacy(sound1, Platform.GameCube);
+        AssetHost host2 = AssetHost.FromLegacy(sound2, Platform.GameCube);
 
         var editor1 = new FakeArchiveEditor("Archive1", host1);
         var editor2 = new FakeArchiveEditor("Archive2", host2);
@@ -254,7 +254,7 @@ public class ViewportPickingDispatcherTests
         // 1. LegacyAsset present, Host null -> resolves editor2 by Asset reference without using uint fallback
         bool idFallbackCalled = false;
         bool dispatchedLegacy = ViewportPickingDispatcher.DispatchClickSelection(
-            new ViewportPickResult(HasHit: true, AssetId: sharedId, Host: null, LegacyAsset: fog2),
+            new ViewportPickResult(HasHit: true, AssetId: sharedId, Host: null, LegacyAsset: sound2),
             addToSelection: false,
             toggleSelection: false,
             editors,

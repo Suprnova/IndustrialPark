@@ -40,6 +40,7 @@ public class EvilHopCodecParityTests
 
     private static readonly HashSet<AssetType> RemovedLegacyAssetTypes =
     [
+        AssetType.Animation,
         AssetType.AnimationList,
         AssetType.AnimationTable,
         AssetType.AttackTable,
@@ -588,8 +589,7 @@ public class EvilHopCodecParityTests
         //    verify legacy AssetService falls back to generic and EvilHop AssetHost round-trips losslessly.
         bool isRemovedLegacy = dynamicKind.HasValue
             ? RemovedLegacyDynamicKinds.Contains(dynamicKind.Value)
-            : RemovedLegacyAssetTypes.Contains(assetType) ||
-              (assetType == AssetType.Animation && game >= GameVersion.ROTU);
+            : RemovedLegacyAssetTypes.Contains(assetType);
 
         byte[] ipBytes;
         if (isRemovedLegacy)

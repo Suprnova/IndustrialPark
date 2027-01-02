@@ -1,4 +1,5 @@
 using EvilHop.Assets;
+using EvilHop.Primitives;
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
@@ -222,48 +223,55 @@ public class ArchiveSnapshotReferenceIndexTests
         return csn;
     }
 
-    private static AssetANIM_V1 CreateSyntheticAnimV1()
+    private sealed class ThrowingGetHierarchyAnimationAsset : IpAsset
     {
-        byte[] data;
-        using (var ms = new MemoryStream())
-        using (var bw = new BinaryWriter(ms))
+        public bool GetHierarchyCalled { get; private set; }
+
+        public ThrowingGetHierarchyAnimationAsset(uint id, string name)
+            : base(name, AssetType.Animation)
         {
-            bw.Write(new byte[] { (byte)'S', (byte)'K', (byte)'B', (byte)'1' });
-            bw.Write(0u); // Flags
-            bw.Write((ushort)1); // BoneCount
-            bw.Write((ushort)1); // timeCount
-            bw.Write(1); // keyCount
-            bw.Write(1.0f); // ScaleX
-            bw.Write(1.0f); // ScaleY
-            bw.Write(1.0f); // ScaleZ
-            // 1 KeyFrame (16 bytes)
-            bw.Write((ushort)0);
-            bw.Write((short)0);
-            bw.Write((short)0);
-            bw.Write((short)0);
-            bw.Write((short)0);
-            bw.Write((short)0);
-            bw.Write((short)0);
-            bw.Write((short)0);
-            // 1 Time (4 bytes)
-            bw.Write(0.0f);
-            data = ms.ToArray();
+            assetID = id;
         }
 
-        var record = new AssetRecord
+        public override List<uint> GetHierarchy()
         {
-            AssetID = 0x72000001u,
-            AssetKind = new AssetKind(AssetType.Animation),
-            Flags = AssetFlags.SourceFile,
-            AssetName = "TEST_ANIM_V1",
-            Data = data,
-            Game = GameVersion.BFBB,
-            Platform = Platform.Xbox,
-            FileSize = data.Length
-        };
+            GetHierarchyCalled = true;
+            throw new InvalidOperationException("OpenArchiveReferenceIndex must skip AssetType.Animation hosts before calling CollectHierarchy/GetHierarchy.");
+        }
 
-        using var reader = EndianIO.CreateReader(data, Endianness.Little);
-        return new AssetANIM_V1(record, reader);
+        public override void Serialize(EndianWriter writer) { }
+    }
+
+    private static AssetHost CreateEvilHopAnimationHost(
+        uint assetId = 0x72000001u,
+        string name = "TEST_EVILHOP_ANIM",
+        GameVersion game = GameVersion.BFBB,
+        Platform platform = Platform.GameCube)
+    {
+        var anim = new AnimationAsset
+        {
+            Id = new AssetId(assetId),
+            Name = name,
+            Scale = System.Numerics.Vector3.One
+        };
+        anim.Physical.BoneCount = 1;
+        anim.Times.Add(0.0f);
+        anim.Times.Add(1.0f);
+        anim.Translations.Add(new AnimationAsset.FixedVector3(0, 0, 0));
+        anim.Keys.Add(new AnimationAsset.Key
+        {
+            TimeIndex = 0,
+            TranslationIndex = 0,
+            NegateW = false,
+            Quat = new AnimationAsset.FixedQuaternion(0, 0, 0, 16384)
+        });
+        anim.Offsets.Add(0);
+
+        return AssetHost.FromEvilHop(
+            anim,
+            game,
+            platform,
+            AssetFlags.SourceFile);
     }
 
     private static (Archive Archive, MultiArchiveWorkspaceHost Workspace) BuildSyntheticArchive(int totalHosts)
@@ -431,9 +439,9 @@ public class ArchiveSnapshotReferenceIndexTests
             var textReferencer = LogicAssetHostTestFixtures.CreateTextHost("TEST_TEXT", "Hello {insert:TEXT_INSERT_TARGET} world");
             otherArchive.AddNewAssetHost(textReferencer, 0);
 
-            // Legacy override returning false: AssetANIM_V1
-            var animV1 = CreateSyntheticAnimV1();
-            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(animV1, Platform.GameCube), 0);
+            // EvilHop AnimationAsset host skipped by OpenArchiveReferenceIndex
+            var animHost = CreateEvilHopAnimationHost();
+            otherArchive.AddNewAssetHost(animHost, 0);
 
             // Capture snapshots using the pre-indexed path
             ArchiveVerificationSnapshot verificationSnapshot = ArchiveTransformer.CaptureVerificationSnapshot(targetArchive);
@@ -715,8 +723,8 @@ public class ArchiveSnapshotReferenceIndexTests
             var textReferencer = LogicAssetHostTestFixtures.CreateTextHost("TEST_TEXT", "Hello {insert:TEXT_INSERT_TARGET} world");
             otherArchive.AddNewAssetHost(textReferencer, 0);
 
-            var animV1 = CreateSyntheticAnimV1();
-            otherArchive.AddNewAssetHost(AssetHost.FromLegacy(animV1, Platform.GameCube), 0);
+            var animHost = CreateEvilHopAnimationHost();
+            otherArchive.AddNewAssetHost(animHost, 0);
 
             ArchiveVerificationSnapshot snapshot = ArchiveTransformer.CaptureVerificationSnapshot(targetArchive);
             string snapshotReport = ArchiveTransformer.VerifyArchive(
@@ -821,6 +829,54 @@ public class ArchiveSnapshotReferenceIndexTests
         {
             archive200.Dispose();
             archive1000.Dispose();
+        }
+    }
+
+    [Fact]
+    public void OpenArchiveReferenceIndex_SkipsEvilHopAnimationHosts_WithoutTraversingCollectHierarchy()
+    {
+        var workspace = new MultiArchiveWorkspaceHost();
+        var archive = CreateHeadlessArchive(new HeadlessArchiveHost(workspace: workspace));
+        workspace.Register(archive);
+
+        try
+        {
+            AssetHost bfbbAnim = CreateEvilHopAnimationHost(0x73000001u, "ANIM_BFBB", GameVersion.BFBB, Platform.GameCube);
+            AssetHost rotuAnim = CreateEvilHopAnimationHost(0x73000002u, "ANIM_ROTU", GameVersion.ROTU, Platform.GameCube);
+            AssetHost ratAnim = CreateEvilHopAnimationHost(0x73000003u, "ANIM_RAT", GameVersion.Ratatouille, Platform.PlayStation2);
+            var throwingAnim = new ThrowingGetHierarchyAnimationAsset(0x73000004u, "ANIM_GUARD");
+            AssetHost throwingAnimHost = AssetHost.FromLegacy(throwingAnim, Platform.GameCube);
+
+            Assert.True(bfbbAnim.IsEvilHopBacked);
+            Assert.True(rotuAnim.IsEvilHopBacked);
+            Assert.True(ratAnim.IsEvilHopBacked);
+            Assert.Equal(AssetType.Animation, bfbbAnim.AssetType);
+            Assert.Equal(AssetType.Animation, rotuAnim.AssetType);
+            Assert.Equal(AssetType.Animation, ratAnim.AssetType);
+            Assert.Equal(AssetType.Animation, throwingAnimHost.AssetType);
+
+            archive.AddNewAssetHost(bfbbAnim, 0);
+            archive.AddNewAssetHost(rotuAnim, 0);
+            archive.AddNewAssetHost(ratAnim, 0);
+            archive.AddNewAssetHost(throwingAnimHost, 0);
+
+            // Both Build overloads must skip all AssetType.Animation hosts before CollectHierarchy/GetHierarchy.
+            OpenArchiveReferenceIndex workspaceIndex = OpenArchiveReferenceIndex.Build(workspace);
+            OpenArchiveReferenceIndex hostListIndex = OpenArchiveReferenceIndex.Build(
+                [bfbbAnim, rotuAnim, ratAnim, throwingAnimHost],
+                TestContext.Current.CancellationToken);
+
+            Assert.False(throwingAnim.GetHierarchyCalled);
+            Assert.False(workspaceIndex.HasReference(0x73000001u));
+            Assert.False(workspaceIndex.HasReference(0x73000002u));
+            Assert.False(workspaceIndex.HasReference(0x73000003u));
+            Assert.False(hostListIndex.HasReference(0x73000001u));
+            Assert.False(hostListIndex.HasReference(0x73000002u));
+            Assert.False(hostListIndex.HasReference(0x73000003u));
+        }
+        finally
+        {
+            archive.Dispose();
         }
     }
 }
