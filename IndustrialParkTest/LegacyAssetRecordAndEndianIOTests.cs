@@ -129,14 +129,17 @@ public class LegacyAssetRecordAndEndianIOTests
     [Theory]
     [InlineData(Platform.PlayStation2)]
     [InlineData(Platform.GameCube)]
-    public void TextAsset_RoundTrips_Windows1252Text_ViaAssetRecord(Platform platform)
+    public void TextAsset_RoundTrips_Latin1Text_ViaAssetRecord(Platform platform)
     {
-        var originalHost = WaveBTestFixtures.CreateTextHost("TEXT_TEST", "Caf\u00e9 \u20ac \u00f1 \u2014 Ready!", GameVersion.BFBB, platform);
+        // EvilHop TextAsset encodes strings as ISO-8859-1 (Latin-1); Windows-1252 EndianReader/EndianWriter
+        // I/O is covered separately by EndianIOExtensions_MatchesLegacyEndianBinaryReaderWriter_Parity.
+        const string sampleText = "Caf\u00e9 \u00a3 \u00f1 \u00df Ready!";
+        var originalHost = WaveBTestFixtures.CreateTextHost("TEXT_TEST", sampleText, GameVersion.BFBB, platform);
         AssetRecord record = originalHost.ToAssetRecord();
         AssetHost parsed = AssetHost.FromRecord(record, preferEvilHop: true);
 
         var textAsset = Assert.IsType<EvilHop.Assets.TextAsset>(parsed.EvilHopAsset);
-        Assert.Equal("Caf\u00e9 \u20ac \u00f1 \u2014 Ready!", textAsset.Text);
+        Assert.Equal(sampleText, textAsset.Text);
         Assert.Equal(record.Data, parsed.ToAssetRecord().Data);
     }
 

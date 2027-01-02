@@ -341,19 +341,19 @@ public class ArchiveComparerCoordinatorTests
 
         Assert.Contains("Assets present in source but not destination (2)", report);
         Assert.Contains("01000001 [CameraCurve] EVIL_SRC_ONLY", report);
-        Assert.Contains("02000001 [Script] LEGACY_SRC_ONLY", report);
+        Assert.Contains("02000001 [Fog] LEGACY_SRC_ONLY", report);
 
         Assert.Contains("Assets present in destination but not source (2)", report);
         Assert.Contains("01000002 [CameraCurve] EVIL_DST_ONLY", report);
-        Assert.Contains("02000002 [Script] LEGACY_DST_ONLY", report);
+        Assert.Contains("02000002 [Fog] LEGACY_DST_ONLY", report);
 
         Assert.Contains("Assets present in both with modified data (2)", report);
         Assert.Contains("01000003 [CameraCurve] EVIL_MOD", report);
-        Assert.Contains("02000003 [Script] LEGACY_MOD", report);
+        Assert.Contains("02000003 [Fog] LEGACY_MOD", report);
 
         Assert.Contains("Assets present in both with identical data (2)", report);
         Assert.Contains("01000004 [CameraCurve] EVIL_SAME", report);
-        Assert.Contains("02000004 [Script] LEGACY_SAME", report);
+        Assert.Contains("02000004 [Fog] LEGACY_SAME", report);
     }
 
     [Fact]

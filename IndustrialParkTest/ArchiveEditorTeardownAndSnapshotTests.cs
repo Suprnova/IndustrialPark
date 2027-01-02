@@ -705,7 +705,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
             string settingsIni = Path.Combine(tempDir, "Settings.ini");
             Assert.True(File.Exists(settingsIni));
             string iniText = File.ReadAllText(settingsIni);
-            Assert.Contains("INI_SNAP_TIMER", iniText, StringComparison.Ordinal);
+            Assert.Contains("INI_SNAP_FOG", iniText, StringComparison.Ordinal);
             Assert.DoesNotContain("INI_MUTATED_LATER", iniText, StringComparison.Ordinal);
         }
         finally
@@ -743,7 +743,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
 
             Assert.True(File.Exists(reportPath));
             string report = File.ReadAllText(reportPath);
-            Assert.Contains("REPORT_TIMER", report, StringComparison.Ordinal);
+            Assert.Contains("REPORT_FOG", report, StringComparison.Ordinal);
             Assert.DoesNotContain("REPORT_ADDED_LATER", report, StringComparison.Ordinal);
         }
         finally

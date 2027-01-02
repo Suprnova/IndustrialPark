@@ -132,7 +132,9 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         Assert.Contains(AssetType.MovePoint, scalableTypes);
         Assert.Contains(AssetType.SoundFX, scalableTypes);
         Assert.Contains(AssetType.Boulder, scalableTypes);
-        Assert.Contains(AssetType.SoundGroup, scalableTypes);
+        // SoundGroup is Untyped in BFBB and raw-preserved as AssetGeneric after AssetSGRP retirement;
+        // EvilHop SoundGroupAsset scaling for supported games (TSSM/Incredibles) is verified in EvilHopScaleHandlerTests.
+        Assert.DoesNotContain(AssetType.SoundGroup, scalableTypes);
         Assert.Contains(AssetType.Pickup, scalableTypes);
         Assert.Contains(AssetType.SimpleObject, scalableTypes);
         Assert.Contains(AssetType.Camera, scalableTypes);

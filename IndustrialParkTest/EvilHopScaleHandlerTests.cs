@@ -158,4 +158,42 @@ public class EvilHopScaleHandlerTests
         Assert.Single(modified);
         Assert.Equal(new NumVector3(6f, 12f, 18f), movePoint.Position);
     }
+
+    [Fact]
+    public void EvilHopSpatialScaleHandler_ScalesSoundGroupRadii_AndScalableAssetTypesIncludesSoundGroup()
+    {
+        var archive = new Archive(
+            Platform.GameCube,
+            GameVersion.Incredibles,
+            DateTime.UnixEpoch,
+            "TEST_SGRP",
+            autoLayers: false,
+            addDefaultAssets: false,
+            subscriptions: false,
+            host: HeadlessArchiveHost.Instance);
+        try
+        {
+            archive.AddLayer(LayerType.Default);
+            var sgrpHost = WaveBTestFixtures.CreateSoundGroupHost(
+                "SCALE_SGRP",
+                innerRadius: 4f,
+                outerRadius: 16f,
+                game: GameVersion.Incredibles,
+                platform: Platform.GameCube);
+            archive.AddNewAssetHost(sgrpHost, 0);
+
+            var scalableTypes = ArchiveModelTransformer.ScalableAssetTypesOnArchive(archive);
+            Assert.Contains(AssetType.SoundGroup, scalableTypes);
+
+            ArchiveModelTransformer.ApplyScale(archive, new Vector3(2f, 2f, 2f));
+
+            var sgrp = Assert.IsType<SoundGroupAsset>(archive.GetHost(sgrpHost.AssetID).EvilHopAsset);
+            Assert.Equal(8f, sgrp.InnerRadius);
+            Assert.Equal(32f, sgrp.OuterRadius);
+        }
+        finally
+        {
+            archive.Dispose();
+        }
+    }
 }

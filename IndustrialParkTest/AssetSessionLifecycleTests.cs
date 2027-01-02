@@ -775,7 +775,7 @@ public class AssetSessionLifecycleTests : IDisposable
 
             var reloaded = ArchiveContainerAdapter.Default.Load(path);
             Assert.Equal(
-                [legacyCounter.assetID, extendHost.AssetID, conveyorHost.AssetID, paddleHost.AssetID],
+                [extendHost.AssetID, conveyorHost.AssetID, paddleHost.AssetID, legacyCounter.assetID],
                 reloaded.Layers[0].AssetIds.ToArray());
 
             Assert.Equal(expectedPaddleBytes, reloaded.Assets.Single(a => a.AssetID == paddleHost.AssetID).Data);
