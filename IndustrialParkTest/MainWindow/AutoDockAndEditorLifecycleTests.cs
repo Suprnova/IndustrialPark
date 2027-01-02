@@ -1854,7 +1854,6 @@ public class AutoDockAndEditorLifecycleTests
         var mainForm = (MainForm)RuntimeHelpers.GetUninitializedObject(typeof(MainForm));
         typeof(MainForm).GetField("tabControlRight", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(mainForm, tabControlRight);
         typeof(MainForm).GetField("splitContainer2", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(mainForm, splitContainer2);
-        typeof(MainForm).GetField("collapse", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(mainForm, true);
         return mainForm;
     }
 
@@ -1872,7 +1871,7 @@ public class AutoDockAndEditorLifecycleTests
     }
 
     private static bool GetCollapseFlag(MainForm mainForm) =>
-        (bool)typeof(MainForm).GetField("collapse", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(mainForm)!;
+        mainForm.DockingCoordinator.CollapseOnEmpty;
 
     private static int CountFormDroppedSubscribers(InternalEditor editor, MainForm mainForm)
     {

@@ -328,8 +328,8 @@ public partial class MainForm
 
         public int DockLeftSizeInit { set => form.SetDockLeftSizeInit(value); }
         public int DockRightSizeInit { set => form.SetDockRightSizeInit(value); }
-        public int DockLeftSizeSave => form.dockLeftSizeSave;
-        public int DockRightSizeSave => form.dockRightSizeSave;
+        public int DockLeftSizeSave => form.DockLeftSizeSave;
+        public int DockRightSizeSave => form.DockRightSizeSave;
 
         public string Pcsx2Path
         {
