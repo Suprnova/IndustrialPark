@@ -40,7 +40,8 @@ internal static class WorkspaceWorkflowCoordinator
         Func<StageLaunchTarget, Task> launchGameAsync,
         Action onNoStageFound = null,
         Func<bool> isUiDisposed = null,
-        Action<Exception> onSaveError = null) =>
+        Action<Exception> onSaveError = null,
+        Action<bool> setActionEnabled = null) =>
         WorkspaceToolWorkflowCoordinator.RunSaveAllAndLaunchAsync(
             lifecycleCoordinator,
             snapshotArchives,
@@ -51,7 +52,8 @@ internal static class WorkspaceWorkflowCoordinator
             launchGameAsync,
             onNoStageFound,
             isUiDisposed,
-            onSaveError);
+            onSaveError,
+            setActionEnabled);
 
     internal static Task<SaveAllAndRunOutcome> RunSaveAllAndLaunchAsync<TArchive>(
         Func<Func<CancellationToken, Task>, Action<Exception>, Task<WorkspaceActionStatus>> runWorkspaceActionAsync,
@@ -64,7 +66,8 @@ internal static class WorkspaceWorkflowCoordinator
         Func<StageLaunchTarget, Task> launchGameAsync,
         Action onNoStageFound = null,
         Func<bool> isUiDisposed = null,
-        Action<Exception> onSaveError = null) =>
+        Action<Exception> onSaveError = null,
+        Action<bool> setActionEnabled = null) =>
         WorkspaceToolWorkflowCoordinator.RunSaveAllAndLaunchAsync(
             runWorkspaceActionAsync,
             isClosingOrShuttingDown,
@@ -76,7 +79,8 @@ internal static class WorkspaceWorkflowCoordinator
             launchGameAsync,
             onNoStageFound,
             isUiDisposed,
-            onSaveError);
+            onSaveError,
+            setActionEnabled);
 
     internal static Task<OpenLevelImportOutcome> RunOpenLevelImportAsync(
         MainFormAsyncLifecycleCoordinator lifecycleCoordinator,

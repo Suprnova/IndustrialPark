@@ -388,6 +388,130 @@ public class ViewportInputAndActionCoordinatorTests
         Assert.True(freshWindow.Visible);
         Assert.Equal(1, freshWindow.ShownCount);
         Assert.Equal(1, freshWindow.ActivatedCount);
+        Assert.Equal(0, freshWindow.DisposeCount);
+    }
+
+    [Fact]
+    public void ToolWindowPresenter_TryLaunchOwned_DisposesCreatedWindowWhenPresentationFailsOrThrows()
+    {
+        var failedWindow = new FakeToolWindow();
+        var failedResult = ToolWindowPresenter.TryLaunchOwned(
+            isOwnerLive: true,
+            factory: () => failedWindow,
+            presentNew: _ => false);
+
+        Assert.Null(failedResult);
+        Assert.Equal(1, failedWindow.DisposeCount);
+        Assert.False(failedWindow.IsLive);
+
+        var throwingWindow = new FakeToolWindow();
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() =>
+            ToolWindowPresenter.TryLaunchOwned(
+                isOwnerLive: true,
+                factory: () => throwingWindow,
+                presentNew: _ => throw new InvalidOperationException("show failed")));
+
+        Assert.Equal("show failed", thrown.Message);
+        Assert.Equal(1, throwingWindow.DisposeCount);
+        Assert.False(throwingWindow.IsLive);
+    }
+
+    [Fact]
+    public void ToolWindowPresenter_TryShowOrActivateExistingOrNew_DisposesCreatedWindowWhenPresentationFailsOrThrows()
+    {
+        var failedNew = new FakeToolWindow();
+        var failedResult = ToolWindowPresenter.TryShowOrActivateExistingOrNew(
+            isOwnerLive: true,
+            getExistingWindows: () => Array.Empty<FakeToolWindow>(),
+            isWindowLive: w => w.IsLive,
+            presentExisting: _ => true,
+            factory: () => failedNew,
+            presentNew: _ => false);
+
+        Assert.Null(failedResult);
+        Assert.Equal(1, failedNew.DisposeCount);
+
+        var throwingNew = new FakeToolWindow();
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() =>
+            ToolWindowPresenter.TryShowOrActivateExistingOrNew(
+                isOwnerLive: true,
+                getExistingWindows: () => Array.Empty<FakeToolWindow>(),
+                isWindowLive: w => w.IsLive,
+                presentExisting: _ => true,
+                factory: () => throwingNew,
+                presentNew: _ => throw new InvalidOperationException("present failed")));
+
+        Assert.Equal("present failed", thrown.Message);
+        Assert.Equal(1, throwingNew.DisposeCount);
+    }
+
+    [Fact]
+    public void ToolWindowPresenter_ShowOrActivateSingleton_ReusesLiveAndDisposesNewOnFailureOrDeadState()
+    {
+        // Live existing singleton is reused without calling factory.
+        var existing = new FakeToolWindow { IsLive = true, Visible = true };
+        bool factoryCalled = false;
+        var reused = ToolWindowPresenter.ShowOrActivateSingleton(
+            existing,
+            isWindowLive: w => w.IsLive,
+            factory: () => { factoryCalled = true; return new FakeToolWindow(); },
+            present: w => PresentFake(w, restoreIfMinimized: true));
+
+        Assert.Same(existing, reused);
+        Assert.False(factoryCalled);
+        Assert.Equal(1, existing.ActivatedCount);
+        Assert.Equal(0, existing.DisposeCount);
+
+        // Existing singleton that fails presentation returns null instead of a dead instance.
+        var failingExisting = new FakeToolWindow { IsLive = true };
+        var failedExistingResult = ToolWindowPresenter.ShowOrActivateSingleton(
+            failingExisting,
+            isWindowLive: w => w.IsLive,
+            factory: () => { factoryCalled = true; return new FakeToolWindow(); },
+            present: _ => false);
+
+        Assert.Null(failedExistingResult);
+        Assert.False(factoryCalled);
+        Assert.Equal(0, failingExisting.DisposeCount);
+
+        // Newly created singleton is disposed and returns null when presentation returns false.
+        var deadCurrent = new FakeToolWindow { IsLive = false };
+        var failedNew = new FakeToolWindow { IsLive = true };
+        var failedNewResult = ToolWindowPresenter.ShowOrActivateSingleton(
+            deadCurrent,
+            isWindowLive: w => w.IsLive,
+            factory: () => failedNew,
+            present: _ => false);
+
+        Assert.Null(failedNewResult);
+        Assert.Equal(1, failedNew.DisposeCount);
+
+        // Newly created singleton that becomes dead during presentation is disposed and returns null.
+        var closedDuringShow = new FakeToolWindow { IsLive = true };
+        var closedDuringShowResult = ToolWindowPresenter.ShowOrActivateSingleton(
+            null,
+            isWindowLive: w => w.IsLive,
+            factory: () => closedDuringShow,
+            present: w =>
+            {
+                w.IsLive = false;
+                return true;
+            });
+
+        Assert.Null(closedDuringShowResult);
+        Assert.Equal(1, closedDuringShow.DisposeCount);
+
+        // Newly created singleton is disposed when presentation throws.
+        var throwingNew = new FakeToolWindow { IsLive = true };
+        InvalidOperationException thrown = Assert.Throws<InvalidOperationException>(() =>
+            ToolWindowPresenter.ShowOrActivateSingleton(
+                null,
+                isWindowLive: w => w.IsLive,
+                factory: () => throwingNew,
+                present: _ => throw new InvalidOperationException("singleton show failed")));
+
+        Assert.Equal("singleton show failed", thrown.Message);
+        Assert.Equal(1, throwingNew.DisposeCount);
     }
 
     private static bool PresentFake(FakeToolWindow window, bool restoreIfMinimized) =>
@@ -405,13 +529,20 @@ public class ViewportInputAndActionCoordinatorTests
             },
             activateWindow: w => w.ActivatedCount++);
 
-    private sealed class FakeToolWindow
+    private sealed class FakeToolWindow : IDisposable
     {
         public bool IsLive { get; set; } = true;
         public bool IsMinimized { get; set; }
         public bool Visible { get; set; }
         public int ShownCount { get; set; }
         public int ActivatedCount { get; set; }
+        public int DisposeCount { get; private set; }
+
+        public void Dispose()
+        {
+            DisposeCount++;
+            IsLive = false;
+        }
     }
 
     private sealed class RecordingKeyboardActionTarget : IKeyboardActionTarget
