@@ -92,30 +92,13 @@ public class DynamicPickingBoundsTests
         public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer)
         {
             PickingBoundsCallCount++;
-            return EntityRenderAdapter.MovementPreview ? AnimatedBounds : boundingBox;
+            return EntityRenderAdapterHelpers.MovementPreview ? AnimatedBounds : boundingBox;
         }
 
         public float? GetIntersectionPosition(SharpRenderer renderer, Ray ray)
         {
             IntersectionCallCount++;
             return HitDistance;
-        }
-    }
-
-    private sealed class CountingLegacyEntityAdapter : EntityRenderAdapter
-    {
-        public Matrix AnimatedWorld { get; set; }
-        public int LocalWorldCallCount { get; private set; }
-
-        public CountingLegacyEntityAdapter(IndustrialPark.Assets.EntityAsset entity, AssetRenderer assetRenderer = null, IArchiveContext archiveContext = null)
-            : base(entity, assetRenderer, archiveContext)
-        {
-        }
-
-        protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
-        {
-            LocalWorldCallCount++;
-            return MovementPreview ? AnimatedWorld : world;
         }
     }
 
@@ -132,7 +115,7 @@ public class DynamicPickingBoundsTests
         protected internal override Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
         {
             LocalWorldCallCount++;
-            return EntityRenderAdapter.MovementPreview ? AnimatedWorld : world;
+            return EntityRenderAdapterHelpers.MovementPreview ? AnimatedWorld : world;
         }
     }
 
@@ -219,22 +202,20 @@ public class DynamicPickingBoundsTests
 
     private static void AdvanceMotionPreview(IAssetRenderAdapter adapter, SharpRenderer renderer, int frames = 65)
     {
-        bool prev = EntityRenderAdapter.MovementPreview;
-        EntityRenderAdapter.MovementPreview = true;
+        bool prev = EntityRenderAdapterHelpers.MovementPreview;
+        EntityRenderAdapterHelpers.MovementPreview = true;
         try
         {
             for (int i = 0; i < frames; i++)
             {
                 adapter.UpdateMovementPreview(1.0);
-                if (adapter is EntityRenderAdapter legacy)
-                    _ = legacy.LocalWorld(renderer);
-                else if (adapter is EvilHopEntityRenderAdapter evil)
+                if (adapter is EvilHopEntityRenderAdapter evil)
                     _ = evil.LocalWorld(renderer);
             }
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = prev;
+            EntityRenderAdapterHelpers.MovementPreview = prev;
         }
     }
 
@@ -310,7 +291,7 @@ public class DynamicPickingBoundsTests
         var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
         var renderer = CreateHeadlessRenderer(assetRenderer: assetRenderer);
 
-        var targetEntity = new AssetSIMP("ANIM_PICK_TARGET", Vector3.Zero, 0) { assetID = 0x51000001u };
+        var targetEntity = new DynaEnemyIN2Rat("ANIM_PICK_TARGET", Vector3.Zero) { assetID = 0x51000001u };
         var restBox = new BoundingBox(new Vector3(-1f, -1f, -1f), new Vector3(1f, 1f, 1f));
         var animatedBox = new BoundingBox(new Vector3(19f, -1f, -1f), new Vector3(21f, 1f, 1f));
 
@@ -325,10 +306,10 @@ public class DynamicPickingBoundsTests
         var restRay = new Ray(new Vector3(0f, 0f, 10f), -Vector3.UnitZ);
         var animatedRay = new Ray(new Vector3(20f, 0f, 10f), -Vector3.UnitZ);
 
-        bool prev = EntityRenderAdapter.MovementPreview;
+        bool prev = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             // Parameterless GetBoundingBox stays at rest pose
             Assert.Equal(restBox, adapter.GetBoundingBox());
@@ -354,7 +335,7 @@ public class DynamicPickingBoundsTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = prev;
+            EntityRenderAdapterHelpers.MovementPreview = prev;
         }
     }
 
@@ -414,13 +395,13 @@ public class DynamicPickingBoundsTests
         var drivenRestRay = new Ray(new Vector3(0f, 3f, 10f), -Vector3.UnitZ);
         var drivenAnimRay = new Ray(new Vector3(20f, 3f, 10f), -Vector3.UnitZ);
 
-        bool prev = EntityRenderAdapter.MovementPreview;
+        bool prev = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             AdvanceMotionPreview(platAdapter, renderer);
             drivenAdapter.UpdateMovementPreview(65.0);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             Assert.True(ScenePickingService.TryGetClickedHost(assetRenderer, renderer, platAnimRay, null, out uint platHitId, out var platHitHost));
             Assert.Equal(platHost.AssetID, platHitId);
             Assert.Same(platHost, platHitHost);
@@ -432,13 +413,13 @@ public class DynamicPickingBoundsTests
             Assert.False(ScenePickingService.TryGetClickedHost(assetRenderer, renderer, drivenRestRay, null, out _, out _));
 
             // Static mode unchanged
-            EntityRenderAdapter.MovementPreview = false;
+            EntityRenderAdapterHelpers.MovementPreview = false;
             Assert.Equal(platHost.AssetID, ScenePickingService.GetClickedAssetID(assetRenderer, renderer, platRestRay, null));
             Assert.Null(ScenePickingService.GetClickedAssetID(assetRenderer, renderer, platAnimRay, null));
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = prev;
+            EntityRenderAdapterHelpers.MovementPreview = prev;
         }
     }
 
@@ -491,11 +472,11 @@ public class DynamicPickingBoundsTests
         driverAdapter.CalculateTransformation(renderer);
         evilPlyrAdapter.CalculateTransformation(renderer);
 
-        bool prev = EntityRenderAdapter.MovementPreview;
+        bool prev = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             AdvanceMotionPreview(driverAdapter, renderer);
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             var evilRestRay = new Ray(new Vector3(0f, -5f, 10f), -Vector3.UnitZ);
             var evilAnimRay = new Ray(new Vector3(15f, -5f, 10f), -Vector3.UnitZ);
@@ -504,7 +485,7 @@ public class DynamicPickingBoundsTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = prev;
+            EntityRenderAdapterHelpers.MovementPreview = prev;
         }
     }
 
@@ -560,17 +541,17 @@ public class DynamicPickingBoundsTests
         driverAdapter.CalculateTransformation(renderer);
         evilRingAdapter.CalculateTransformation(renderer);
 
-        bool prev = EntityRenderAdapter.MovementPreview;
+        bool prev = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             AdvanceMotionPreview(driverAdapter, renderer);
 
             // Static mode: rest pose at X = -30 is outside frustum -> ShouldDraw is false
-            EntityRenderAdapter.MovementPreview = false;
+            EntityRenderAdapterHelpers.MovementPreview = false;
             Assert.False(evilRingAdapter.ShouldDraw(renderer));
 
             // Movement preview: ShouldDraw returns true despite rest pose being outside frustum
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             Assert.True(evilRingAdapter.ShouldDraw(renderer));
 
             // Picking hits at animated pose (X = 0) and rejects vacated rest pose (X = -30)
@@ -585,7 +566,7 @@ public class DynamicPickingBoundsTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = prev;
+            EntityRenderAdapterHelpers.MovementPreview = prev;
         }
     }
 
@@ -620,10 +601,10 @@ public class DynamicPickingBoundsTests
 
         evilDupcAdapter.CalculateTransformation(renderer);
 
-        bool prev = EntityRenderAdapter.MovementPreview;
+        bool prev = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             // Rest GetBoundingBox stays at rest pose, GetPickingBoundingBox moves to MovePoint
             Assert.True(evilDupcAdapter.GetBoundingBox().Minimum.X > -5f);
@@ -636,7 +617,7 @@ public class DynamicPickingBoundsTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = prev;
+            EntityRenderAdapterHelpers.MovementPreview = prev;
         }
     }
 
@@ -644,13 +625,6 @@ public class DynamicPickingBoundsTests
     public void GetIntersectionPosition_EvaluatesLocalWorldAtMostOnce_AndZeroTimesInStaticMode()
     {
         var renderer = CreateHeadlessRenderer();
-
-        var legacyEntity = new AssetSIMP("COUNT_LEGACY", Vector3.Zero, 0) { assetID = 0x57000001u, Model = 0 };
-        var legacyAdapter = new CountingLegacyEntityAdapter(legacyEntity)
-        {
-            AnimatedWorld = Matrix.Translation(12f, 0f, 0f)
-        };
-        legacyAdapter.CalculateTransformation(renderer);
 
         var evilEntity = new SimpleObjectAsset
         {
@@ -669,30 +643,23 @@ public class DynamicPickingBoundsTests
         var restRay = new Ray(new Vector3(0f, 0f, 10f), -Vector3.UnitZ);
         var animRay = new Ray(new Vector3(12f, 0f, 10f), -Vector3.UnitZ);
 
-        bool prev = EntityRenderAdapter.MovementPreview;
+        bool prev = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             // Static mode: 0 LocalWorld calls during GetPickingBoundingBox and GetIntersectionPosition
-            EntityRenderAdapter.MovementPreview = false;
-            _ = legacyAdapter.GetPickingBoundingBox(renderer);
-            Assert.NotNull(legacyAdapter.GetIntersectionPosition(renderer, restRay));
-            Assert.Equal(0, legacyAdapter.LocalWorldCallCount);
-
+            EntityRenderAdapterHelpers.MovementPreview = false;
             _ = evilAdapter.GetPickingBoundingBox(renderer);
             Assert.NotNull(evilAdapter.GetIntersectionPosition(renderer, restRay));
             Assert.Equal(0, evilAdapter.LocalWorldCallCount);
 
             // Movement preview mode: exactly 1 LocalWorld call per GetIntersectionPosition
-            EntityRenderAdapter.MovementPreview = true;
-            Assert.NotNull(legacyAdapter.GetIntersectionPosition(renderer, animRay));
-            Assert.Equal(1, legacyAdapter.LocalWorldCallCount);
-
+            EntityRenderAdapterHelpers.MovementPreview = true;
             Assert.NotNull(evilAdapter.GetIntersectionPosition(renderer, animRay));
             Assert.Equal(1, evilAdapter.LocalWorldCallCount);
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = prev;
+            EntityRenderAdapterHelpers.MovementPreview = prev;
         }
     }
 }

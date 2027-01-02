@@ -209,7 +209,7 @@ public sealed class PropertyGridHostContextAndCachingTests
             AssetPropertyCollectionEditor.ResolveGameVersion(new object[] { wrappedPortal }, serviceProvider));
 
         // Legacy GenericAssetDataContainer still resolves directly even without service provider
-        var legacy = new AssetSIMP("legacy_cntr", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacy = new DynaEnemyIN2Rat("legacy_cntr", SharpDX.Vector3.Zero);
         legacy.SetGame(GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(legacy));
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(DynamicTypeDescriptor.Create(legacy)));

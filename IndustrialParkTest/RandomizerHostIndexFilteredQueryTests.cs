@@ -69,13 +69,26 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
         }
     }
 
-    private sealed class CountingSerializeSimpAsset : AssetSIMP
+    private sealed class CountingSerializeSimpAsset : AssetGeneric
     {
         public int SerializeCallCount { get; private set; }
 
         public CountingSerializeSimpAsset(string assetName, SharpVector3 position)
-            : base(assetName, position, AssetTemplate.Simple_Object)
+            : base(assetName, AssetType.SimpleObject, SerializeSimpleObject(assetName, position))
         {
+        }
+
+        private static byte[] SerializeSimpleObject(string assetName, SharpVector3 position)
+        {
+            var model = new SimpleObjectAsset
+            {
+                Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(assetName)),
+                Name = assetName,
+                Position = new Vector3(position.X, position.Y, position.Z),
+                Scale = Vector3.One
+            };
+            var profile = EvilHop.Serialization.Serializer.Create(GameVersion.BFBB, Platform.GameCube).Profile;
+            return EvilHop.Assets.AssetCodec.Write(model, profile);
         }
 
         public override void Serialize(EndianWriter writer)
@@ -573,7 +586,7 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
         assets.Add(new AssetWithData("GROUND_TEX_02", AssetType.Texture, [0x31, 0x32, 0x33, 0x34]));
 
         // Interleave scale entity types + "track" exclusions
-        var simp1 = new AssetSIMP("SIMP_01", new SharpVector3(1f, 0f, 0f), AssetTemplate.Simple_Object);
+        var simp1 = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_01", new SharpVector3(1f, 0f, 0f));
         assets.Add(simp1);
         assets.Add(CreateRawAssetFromEvilHop(
             new PlatformAsset { Id = new AssetId(BKDRHash.Calculate("PLAT_01")), Name = "PLAT_01", Position = new Vector3(2f, 0f, 0f), Scale = Vector3.One },
@@ -606,7 +619,7 @@ public sealed class RandomizerHostIndexFilteredQueryTests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             AssetType.DestructibleObject));
-        assets.Add(new AssetSIMP("MY_TRACK_SIMP", new SharpVector3(7f, 0f, 0f), AssetTemplate.Simple_Object));
+        assets.Add(WaveCTestFixtures.CreateSimpleObjectRaw("MY_TRACK_SIMP", new SharpVector3(7f, 0f, 0f)));
 
         // Volume and non-volume groups
         assets.Add(CreateRawAssetFromEvilHop(

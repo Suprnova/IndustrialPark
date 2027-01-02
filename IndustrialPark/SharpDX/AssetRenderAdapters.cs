@@ -138,7 +138,6 @@ public sealed class DefaultAssetAdapterFactory : IAssetAdapterFactory
         asset switch
         {
             null => null,
-            IndustrialPark.Assets.EntityAsset entity => EntityRenderAdapter.Create(entity, assetRenderer, archiveContext),
             AssetJSP jsp => new JspRenderAdapter(jsp, assetRenderer?.GpuResources),
             DynaEnemy enemy => new DynaEnemyRenderAdapter(enemy),
             RenderableDynaBase dyna => RenderableDynaRenderAdapter.Create(dyna),

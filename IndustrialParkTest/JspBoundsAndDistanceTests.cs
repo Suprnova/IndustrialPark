@@ -380,26 +380,16 @@ public class JspBoundsAndDistanceTests
     }
 
     [Fact]
-    public void DistanceHelpersAndVolumeBox_AllocateZeroBytesPerCall()
+    public void DistanceHelpers_AllocateZeroBytesPerCall()
     {
         var box = new BoundingBox(new Vector3(-5f, -5f, -5f), new Vector3(5f, 5f, 5f));
         var origin = new Vector3(0f, 0f, 0f);
         var query = new Vector3(8f, 9f, 5f);
 
-        var volume = new VolumeBox
-        {
-            boundingBox = box,
-            CenterX = 0f,
-            CenterY = 0f,
-            CenterZ = 0f,
-        };
-
         float d1 = BoundingBoxMath.DistanceToBoundingBox(query, in box);
         float d2 = BoundingBoxMath.DistanceToBoundingBoxOrOrigin(query, in box, origin);
-        float d3 = volume.GetDistanceFrom(query);
         Assert.Equal(5f, d1, precision: 5);
         Assert.Equal(5f, d2, precision: 5);
-        Assert.Equal(5f, d3, precision: 5);
 
         float acc = 0f;
         AllocationAssert.ZeroBytes(
@@ -410,7 +400,6 @@ public class JspBoundsAndDistanceTests
                 {
                     localAcc += BoundingBoxMath.DistanceToBoundingBox(query, in box);
                     localAcc += BoundingBoxMath.DistanceToBoundingBoxOrOrigin(query, in box, origin);
-                    localAcc += volume.GetDistanceFrom(query);
                 }
                 acc = localAcc;
             },

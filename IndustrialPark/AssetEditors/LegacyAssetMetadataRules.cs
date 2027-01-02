@@ -94,42 +94,5 @@ internal static class LegacyAssetMetadataRules
             EditorType = typeof(LinkListEditor),
             EditorBaseType = typeof(UITypeEditor)
         });
-
-        // EntityAsset
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.Model), new PropertyMetadataOverride
-        {
-            Category = EntityReferencesCategory,
-            Description = "Model or Model Info asset"
-        });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.Animation), new PropertyMetadataOverride { Category = EntityReferencesCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.Surface), new PropertyMetadataOverride { Category = EntityReferencesCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.VisibilityFlags), new PropertyMetadataOverride { Category = EntityFlagsCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.TypeFlag), new PropertyMetadataOverride { Category = EntityFlagsCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.Flag0A), new PropertyMetadataOverride { Category = EntityFlagsCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.SolidityFlags), new PropertyMetadataOverride { Category = EntityFlagsCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.PositionX), new PropertyMetadataOverride { Category = EntityPlacementCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.PositionY), new PropertyMetadataOverride { Category = EntityPlacementCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.PositionZ), new PropertyMetadataOverride { Category = EntityPlacementCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.Yaw), new PropertyMetadataOverride { Category = EntityPlacementCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.Pitch), new PropertyMetadataOverride { Category = EntityPlacementCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.Roll), new PropertyMetadataOverride { Category = EntityPlacementCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ScaleX), new PropertyMetadataOverride { Category = EntityPlacementCategory, Description = ScaleDescription });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ScaleY), new PropertyMetadataOverride { Category = EntityPlacementCategory, Description = ScaleDescription });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ScaleZ), new PropertyMetadataOverride { Category = EntityPlacementCategory, Description = ScaleDescription });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ColorRed), new PropertyMetadataOverride { Category = EntityColorCategory, DisplayName = "Red (0 - 1)" });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ColorGreen), new PropertyMetadataOverride { Category = EntityColorCategory, DisplayName = "Green (0 - 1)" });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ColorBlue), new PropertyMetadataOverride { Category = EntityColorCategory, DisplayName = "Blue (0 - 1)" });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ColorAlpha), new PropertyMetadataOverride
-        {
-            Category = EntityColorCategory,
-            DisplayName = "Alpha (0 - 1)",
-            Description = "Alpha is turned off after the first player death on all games except Scooby. Use the SetOpacity event, with the opacity value as the first paramenter, to fix this."
-        });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ColorRGBA), new PropertyMetadataOverride { Category = EntityColorCategory });
-        registry.RegisterProperty(typeof(EntityAsset), nameof(EntityAsset.ColorAlphaSpeed), new PropertyMetadataOverride { Category = EntityColorCategory });
-
-        // AssetWithMotion
-        registry.RegisterProperty(typeof(AssetWithMotion), nameof(AssetWithMotion.MotionDescriptor), new PropertyMetadataOverride { Category = "\tMotion", DisplayName = "Motion" });
-        registry.RegisterProperty(typeof(AssetWithMotion), nameof(AssetWithMotion.Motion), new PropertyMetadataOverride { IsBrowsable = false });
     }
 }

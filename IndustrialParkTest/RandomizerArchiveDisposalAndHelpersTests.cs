@@ -833,7 +833,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         Assert.Equal(default, nonEntityPointerPos);
 
         var legacySimpHost = AssetHost.FromLegacy(
-            new AssetSIMP("LEGACY_SIMP_POS", new Vector3(7f, 8f, 9f), AssetTemplate.Null),
+            WaveCTestFixtures.CreateSimpleObjectRaw("LEGACY_SIMP_POS", new Vector3(7f, 8f, 9f)),
             Platform.GameCube);
         Assert.False(RandomizerEvilHopHelpers.TryGetEntityPosition(legacySimpHost, out var legacySimpPos));
         Assert.Equal(default, legacySimpPos);
@@ -911,7 +911,7 @@ public sealed class RandomizerArchiveDisposalAndHelpersTests : IDisposable
         Assert.Equal(default, timerPos);
 
         var legacySimpHost = AssetHost.FromLegacy(
-            new AssetSIMP("LEGACY_POS_SIMP", new Vector3(13f, 14f, 15f), AssetTemplate.Null),
+            WaveCTestFixtures.CreateSimpleObjectRaw("LEGACY_POS_SIMP", new Vector3(13f, 14f, 15f)),
             Platform.GameCube);
         Assert.False(RandomizerEvilHopHelpers.TryGetPositionableHostPosition(legacySimpHost, out var legacySimpPos));
         Assert.Equal(default, legacySimpPos);

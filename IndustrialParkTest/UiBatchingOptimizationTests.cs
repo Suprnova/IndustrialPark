@@ -23,7 +23,7 @@ public class UiBatchingOptimizationTests
     {
         var assets = new List<Asset>(count);
         for (int i = 0; i < count; i++)
-            assets.Add(new AssetSIMP($"trig_batch_{i}", new Vector3(i, 0f, 0f), AssetTemplate.Simple_Object));
+            assets.Add(new DynaEnemyIN2Rat($"trig_batch_{i}", new Vector3(i, 0f, 0f)));
         return assets;
     }
 
@@ -143,7 +143,7 @@ public class UiBatchingOptimizationTests
                     archive = new Archive(Platform.GameCube, GameVersion.BFBB, DateTime.Now, "test", false, false, false),
                 };
                 _ = archiveEditor.Handle;
-                var asset = new AssetSIMP("trig_old_name", Vector3.Zero, AssetTemplate.Simple_Object);
+                var asset = new DynaEnemyIN2Rat("trig_old_name", Vector3.Zero);
                 archiveEditor.archive.AddNewAsset(asset, archiveEditor.archive.AddLayer());
                 var host = archiveEditor.archive.GetHost(asset.assetID);
                 manager.ArchiveEditors.Add(archiveEditor);
@@ -250,7 +250,7 @@ public class UiBatchingOptimizationTests
     public void ArchiveEditorManager_PlaceTemplatesAt_DelegatesFullBatchAndClearsNonTargetEditorsOnly()
     {
         var placedHost = Archive.CreateAssetHostForStorage(
-            new AssetSIMP("BATCH_PLACED_01", Vector3.Zero, AssetTemplate.Simple_Object),
+            new DynaEnemyIN2Rat("BATCH_PLACED_01", Vector3.Zero),
             GameVersion.BFBB,
             Platform.GameCube);
 
@@ -296,7 +296,7 @@ public class UiBatchingOptimizationTests
             Program.UndoBuffer = new UndoBuffer();
             ArchiveEditor.AlwaysListAllAssets = true;
 
-            var trigTemplate = new AssetSIMP("USER_TEMPLATE_TRIG", Vector3.Zero, AssetTemplate.Simple_Object);
+            var trigTemplate = new DynaEnemyIN2Rat("USER_TEMPLATE_TRIG", Vector3.Zero);
             trigTemplate.SetGame(GameVersion.BFBB);
             string userTemplateJson = JsonConvert.SerializeObject(
                 AssetService.AssetHostsToClipboard(
@@ -324,7 +324,7 @@ public class UiBatchingOptimizationTests
                 var existingHosts = new List<AssetHost>(existingRowCount);
                 for (int i = 0; i < existingRowCount; i++)
                 {
-                    var asset = new AssetSIMP($"existing_trig_{i:D4}", new Vector3(i, 0f, 0f), AssetTemplate.Simple_Object);
+                    var asset = new DynaEnemyIN2Rat($"existing_trig_{i:D4}", new Vector3(i, 0f, 0f));
                     existingHosts.Add(Archive.CreateAssetHostForStorage(asset, GameVersion.BFBB, Platform.GameCube));
                 }
                 targetEditor.archive.AddMultipleAssetHosts(existingHosts, targetLayer, overwrite: false);
@@ -334,7 +334,7 @@ public class UiBatchingOptimizationTests
                 EnableActiveSort(targetEditor, column: 0);
 
                 int otherLayer = otherEditor.archive.AddLayer();
-                var otherAsset = new AssetSIMP("other_editor_trig", Vector3.Zero, AssetTemplate.Simple_Object);
+                var otherAsset = new DynaEnemyIN2Rat("other_editor_trig", Vector3.Zero);
                 otherEditor.archive.AddNewAsset(otherAsset, otherLayer);
                 otherEditor.PopulateLayerComboBox();
                 otherEditor.SelectedLayerIndex = otherLayer;
@@ -416,7 +416,7 @@ public class UiBatchingOptimizationTests
             Program.ArchiveManager = manager;
             Program.UndoBuffer = new UndoBuffer();
 
-            var trigTemplate = new AssetSIMP("DECLINE_TRIG", Vector3.Zero, AssetTemplate.Simple_Object);
+            var trigTemplate = new DynaEnemyIN2Rat("DECLINE_TRIG", Vector3.Zero);
             trigTemplate.SetGame(GameVersion.BFBB);
             string validTemplateJson = JsonConvert.SerializeObject(
                 AssetService.AssetHostsToClipboard(
@@ -517,7 +517,7 @@ public class UiBatchingOptimizationTests
         int existingRowCount = 1000,
         int placementCount = 100)
     {
-        var templateAsset = new AssetSIMP("BENCH_TEMPLATE_TRIG", Vector3.Zero, AssetTemplate.Simple_Object);
+        var templateAsset = new DynaEnemyIN2Rat("BENCH_TEMPLATE_TRIG", Vector3.Zero);
         templateAsset.SetGame(GameVersion.BFBB);
         string templateJson = JsonConvert.SerializeObject(
             AssetService.AssetHostsToClipboard(

@@ -136,7 +136,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         var sharedHipPath = Path.Combine(tempRoot, "shared_overwrite_test.hip");
         var collidingAsset = CreateFogRaw("SHARED_COLLIDE_SCRP", 38f);
         var uniqueAsset1 = CreateFogRaw("SHARED_UNIQUE_SCRP_1", 13f);
-        var uniqueAsset2 = new AssetSIMP("SHARED_UNIQUE_SIMP_2", new Vector3(4f, 5f, 6f), AssetTemplate.Simple_Object);
+        var uniqueAsset2 = WaveCTestFixtures.CreateSimpleObjectRaw("SHARED_UNIQUE_SIMP_2", new Vector3(4f, 5f, 6f));
         var sharedLodt = WaveATestFixtures.CreateSyntheticLodt("SHARED_LODT", []);
 
         WriteSyntheticHip(sharedHipPath, GameVersion.BFBB, Platform.GameCube, [collidingAsset, uniqueAsset1, uniqueAsset2, sharedLodt]);
@@ -565,7 +565,7 @@ public sealed class RandomizerImportHipCacheTests : IDisposable
         [
             WaveATestFixtures.CreateSyntheticMinf(minfName),
             CreateFogRaw($"{prefix}_SCRP", 8f),
-            new AssetSIMP($"{prefix}_SIMP", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object),
+            WaveCTestFixtures.CreateSimpleObjectRaw($"{prefix}_SIMP", new Vector3(1f, 2f, 3f)),
             WaveATestFixtures.CreateSyntheticLodt($"{prefix}_LODT", [])
         ];
     }

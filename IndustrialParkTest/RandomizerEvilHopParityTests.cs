@@ -108,12 +108,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
             GameVersion.BFBB,
             Platform.GameCube,
             AssetType.Pickup);
-        var simp = new AssetSIMP("SIMP_01", new SharpVector3(3f, 6f, 9f), AssetTemplate.Simple_Object)
-        {
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 1f
-        };
+        var simp = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_01", new SharpVector3(3f, 6f, 9f));
         var plyr = CreateRawAssetFromEvilHop(
             new PlayerAsset
             {
@@ -285,10 +280,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
 
         var modl = new AssetMODL("BOX_MODL", BuildSyntheticClumpWithVerticesAndColors());
         var minf = WaveATestFixtures.CreateSyntheticMinf("VIL_MINF");
-        var simp = new AssetSIMP("SIMP_UNPROP", new SharpVector3(1f, 2f, 3f), AssetTemplate.Simple_Object)
-        {
-            Model = modl.assetID
-        };
+        var simp = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_UNPROP", new SharpVector3(1f, 2f, 3f), modelId: modl.assetID);
         var vilModel = new VillainAsset
         {
             Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("VIL_BAKE")),
@@ -340,7 +332,7 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var pkup2 = CreateRawAssetFromEvilHop(
             new PickupAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PKUP_B")), Name = "PKUP_B", Position = new Vector3(4f, 5f, 6f), Scale = Vector3.One, PickupHash = BKDRHash.Calculate("pickup_shiny_yellow") },
             GameVersion.BFBB, Platform.GameCube, AssetType.Pickup);
-        var simp = new AssetSIMP("SIMP_A", new SharpVector3(10f, 10f, 10f), AssetTemplate.Simple_Object);
+        var simp = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_A", new SharpVector3(10f, 10f, 10f));
         WriteSyntheticHip(path1, GameVersion.BFBB, Platform.GameCube, [pkup1, pkup2, simp]);
 
         var archive1 = OpenRandomizable(path1, GameVersion.BFBB, Platform.GameCube, 2026);
@@ -371,9 +363,9 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var sourcePath = Path.Combine(tempRoot, "bb01_refs.hip");
         uint targetId = BKDRHash.Calculate("SHARED_TARGET");
 
-        var simpModelRef = new AssetSIMP("SIMP_MODEL_REF", new SharpVector3(), AssetTemplate.Simple_Object) { Model = targetId };
-        var simpSurfRef = new AssetSIMP("SIMP_SURF_REF", new SharpVector3(), AssetTemplate.Simple_Object) { Surface = targetId };
-        var simpAnimRef = new AssetSIMP("SIMP_ANIM_REF", new SharpVector3(), AssetTemplate.Simple_Object) { Animation = targetId };
+        var simpModelRef = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_MODEL_REF", new SharpVector3(), modelId: targetId);
+        var simpSurfRef = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_SURF_REF", new SharpVector3(), surfaceId: targetId);
+        var simpAnimRef = WaveCTestFixtures.CreateSimpleObjectRaw("SIMP_ANIM_REF", new SharpVector3(), animationId: targetId);
         var busStop = CreateRawAssetFromEvilHop(
             new BusStopDynamicAsset
             {
@@ -441,18 +433,16 @@ public sealed class RandomizerEvilHopParityTests : IDisposable
         var plat2Model = new PlatformAsset { Id = new EvilHop.Common.AssetId(BKDRHash.Calculate("PLAT_2")), Name = "PLAT_2", Position = new Vector3(100f, 0f, 0f), Scale = Vector3.One };
         plat2Model.Physical.ModelId = new EvilHop.Common.AssetId(fbModelId);
         var plat2 = CreateRawAssetFromEvilHop(plat2Model, GameVersion.TSSM, Platform.GameCube, AssetType.Platform);
-        var drivenSimp = new AssetSIMP("DRIVEN_SIMP", new SharpVector3(10f, 5f, 0f), AssetTemplate.Simple_Object)
-        {
-            Links =
-            [
-                new LegacyLink(GameVersion.TSSM)
-                {
-                    EventReceiveTSSM = TSSMEvent.SceneBegin,
-                    EventSendTSSM = TSSMEvent.Drivenby,
-                    TargetAsset = plat1.assetID
-                }
-            ]
-        };
+        var drivenSimp = WaveCTestFixtures.CreateSimpleObjectRaw(
+            "DRIVEN_SIMP",
+            new SharpVector3(10f, 5f, 0f),
+            game: GameVersion.TSSM,
+            configure: a => a.Links.Add(new EvilHop.Assets.Link
+            {
+                SourceEvent = (short)TSSMEvent.SceneBegin,
+                DestinationEvent = (short)TSSMEvent.Drivenby,
+                DestinationAssetId = new EvilHop.Common.AssetId(plat1.assetID)
+            }));
         var unrelatedLegacy = new AssetGeneric("UNRELATED_LEGACY", AssetType.RawImage, [1, 2, 3, 4]);
         WriteSyntheticHip(tssmPath, GameVersion.TSSM, Platform.GameCube, [plat1, plat2, drivenSimp, unrelatedLegacy]);
 

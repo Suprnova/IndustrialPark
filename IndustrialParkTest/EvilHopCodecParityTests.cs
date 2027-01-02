@@ -96,6 +96,7 @@ public class EvilHopCodecParityTests
         AssetType.SceneSettings,
         AssetType.Script,
         AssetType.Shrapnel,
+        AssetType.SimpleObject,
         AssetType.SimpleShadowTable,
         AssetType.SlideProperty,
         AssetType.SoundEffect,
@@ -536,14 +537,15 @@ public class EvilHopCodecParityTests
     {
         var game = GameVersion.TSSM;
         var platform = Platform.GameCube;
-        var fixture = EvilHopCodecParityFixtures.CreateAsset(AssetType.SimpleObject, game, platform);
-        byte[] evilHopBytes = CommitAndExtractBytes(fixture, game, platform);
+        var legacySource = new IndustrialPark.Assets.DynaEnemyIN2Rat("TSSM_RAT", SharpDX.Vector3.Zero);
+        legacySource.SetGame(game);
+        byte[] rawBytes = legacySource.Serialize(platform.Endianness());
         AssetRecord record = CreateAssetRecordForIndustrialPark(
-            fixture.Name,
-            fixture.Id.Value,
-            AssetType.SimpleObject,
-            dynamicKind: null,
-            evilHopBytes,
+            legacySource.assetName,
+            legacySource.assetID,
+            AssetType.Dynamic,
+            DynamicKind.Unknown3,
+            rawBytes,
             game,
             platform);
 

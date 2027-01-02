@@ -95,19 +95,6 @@ public static class AssetEditorSceneActions
 
     public static bool ApplyHostBakeRotation(AssetHost host, IArchiveHost archiveHost = null)
     {
-        if (host?.LegacyAsset is EntityAsset legacyEntity)
-        {
-            if (!TryBeginBakeTransactionScope(host, legacyEntity.Model, isRotation: true, archiveHost, out var txScope))
-                return false;
-
-            using (txScope)
-            {
-                legacyEntity.ApplyBakeRotation();
-                legacyEntity.InvokePropertyChanged(txScope == null);
-            }
-            return true;
-        }
-
         if (host?.EvilHopAsset is EvilEntityAsset evilEntity)
         {
             uint currentModel = evilEntity.Physical.ModelId.Value;
@@ -137,19 +124,6 @@ public static class AssetEditorSceneActions
 
     public static bool ApplyHostBakeScale(AssetHost host, IArchiveHost archiveHost = null)
     {
-        if (host?.LegacyAsset is EntityAsset legacyEntity)
-        {
-            if (!TryBeginBakeTransactionScope(host, legacyEntity.Model, isRotation: false, archiveHost, out var txScope))
-                return false;
-
-            using (txScope)
-            {
-                legacyEntity.ApplyBakeScale();
-                legacyEntity.InvokePropertyChanged(txScope == null);
-            }
-            return true;
-        }
-
         if (host?.EvilHopAsset is EvilEntityAsset evilEntity)
         {
             uint currentModel = evilEntity.Physical.ModelId.Value;

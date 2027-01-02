@@ -160,9 +160,9 @@ public class GizmoTests
     [Fact]
     public void PositionMode_MultiAssetGridSnap_AccumulatesDistanceOncePerMove()
     {
-        var asset1 = new AssetSIMP("simp_pos_1", new Vector3(0f, 0f, 0f), AssetTemplate.Null);
-        var asset2 = new AssetSIMP("simp_pos_2", new Vector3(10f, 0f, 0f), AssetTemplate.Null);
-        var asset3 = new AssetSIMP("simp_pos_3", new Vector3(20f, 0f, 0f), AssetTemplate.Null);
+        var asset1 = new DynaEnemyIN2Rat("simp_pos_1", new Vector3(0f, 0f, 0f));
+        var asset2 = new DynaEnemyIN2Rat("simp_pos_2", new Vector3(10f, 0f, 0f));
+        var asset3 = new DynaEnemyIN2Rat("simp_pos_3", new Vector3(20f, 0f, 0f));
         var selected = new List<AssetHost> { AssetHost.FromLegacy(asset1, Platform.GameCube), AssetHost.FromLegacy(asset2, Platform.GameCube), AssetHost.FromLegacy(asset3, Platform.GameCube) };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
@@ -237,9 +237,9 @@ public class GizmoTests
     [Fact]
     public void RotationSingleAxisMode_MultiAssetGridSnap_AccumulatesDistanceOncePerMove()
     {
-        var asset1 = new AssetSIMP("simp_rot_1", Vector3.Zero, AssetTemplate.Null) { Yaw = 0f, Pitch = 0f, Roll = 0f };
-        var asset2 = new AssetSIMP("simp_rot_2", new Vector3(5f, 0f, 0f), AssetTemplate.Null) { Yaw = 30f, Pitch = 0f, Roll = 0f };
-        var asset3 = new AssetSIMP("simp_rot_3", new Vector3(10f, 0f, 0f), AssetTemplate.Null) { Yaw = 60f, Pitch = 0f, Roll = 0f };
+        var asset1 = new DynaEnemyIN2Rat("simp_rot_1", Vector3.Zero) { Yaw = 0f, Pitch = 0f, Roll = 0f };
+        var asset2 = new DynaEnemyIN2Rat("simp_rot_2", new Vector3(5f, 0f, 0f)) { Yaw = 30f, Pitch = 0f, Roll = 0f };
+        var asset3 = new DynaEnemyIN2Rat("simp_rot_3", new Vector3(10f, 0f, 0f)) { Yaw = 60f, Pitch = 0f, Roll = 0f };
         var selected = new List<AssetHost> { AssetHost.FromLegacy(asset1, Platform.GameCube), AssetHost.FromLegacy(asset2, Platform.GameCube), AssetHost.FromLegacy(asset3, Platform.GameCube) };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
@@ -409,7 +409,7 @@ public class GizmoTests
     [InlineData(GizmoType.ScaleZ, 2)]
     public void ScaleMode_SmallIncrementalMoves_GridSnapDoesNotStickOnDefaultGrid(GizmoType axis, int gizmoIndex)
     {
-        var simp = new AssetSIMP("simp_scale_snap", Vector3.Zero, AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("simp_scale_snap", Vector3.Zero)
         {
             ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f
         };
@@ -466,7 +466,7 @@ public class GizmoTests
     [Fact]
     public void ScaleMode_ScaleAll_FreeAndGridSnapped_AccumulatesFromOriginalScale()
     {
-        var simp = new AssetSIMP("simp_scale_all", Vector3.Zero, AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("simp_scale_all", Vector3.Zero)
         {
             ScaleX = 2f, ScaleY = 2f, ScaleZ = 2f
         };
@@ -503,7 +503,7 @@ public class GizmoTests
     [Fact]
     public void PositionLocalMode_RotatedAsset_SmallMovesWithGridSnap_AdvancesStrictlyAlongLocalAxis()
     {
-        var simp = new AssetSIMP("simp_local_rot", new Vector3(1f, 2f, 3f), AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("simp_local_rot", new Vector3(1f, 2f, 3f))
         {
             Yaw = 45f, Pitch = 0f, Roll = 0f
         };
@@ -544,7 +544,7 @@ public class GizmoTests
     [Fact]
     public void RotationLocalAxisMode_FreeAndGridSnapped_AppliesExpectedRotation()
     {
-        var simp = new AssetSIMP("simp_rot_local", Vector3.Zero, AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("simp_rot_local", Vector3.Zero)
         {
             Yaw = 0f, Pitch = 0f, Roll = 0f
         };
@@ -629,7 +629,7 @@ public class GizmoTests
     [InlineData(true, true)]
     public void RotationMode_MixedRotatableAndCamera_DoesNotDoubleAccumulate(bool localAxis, bool grid)
     {
-        var simp = new AssetSIMP("simp_mixed_rot", Vector3.Zero, AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("simp_mixed_rot", Vector3.Zero)
         {
             Yaw = 0f, Pitch = 0f, Roll = 0f
         };
@@ -689,7 +689,7 @@ public class GizmoTests
     [InlineData(true)]
     public void ScaleMode_MixedScalableAndBoxes_IsolatesAccumulators(bool grid)
     {
-        var simp = new AssetSIMP("simp_mixed_scale", Vector3.Zero, AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("simp_mixed_scale", Vector3.Zero)
         {
             ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f
         };
@@ -844,9 +844,9 @@ public class GizmoTests
     [Fact]
     public void DragScopedDependentCollection_CapturesAttachedSfxAndMarkerTeleportsOncePerDrag()
     {
-        var simpHost = AssetHost.FromLegacy(new AssetSIMP("simp_attach_target", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var simpHost = WaveCTestFixtures.CreateSimpleObjectHost("simp_attach_target", Vector3.Zero);
         var markerHost = WaveCTestFixtures.CreateMarkerHost("mrkr_teleport_target", new Vector3(5f, 0f, 0f));
-        var unrelatedHost = AssetHost.FromLegacy(new AssetSIMP("simp_unrelated", new Vector3(20f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var unrelatedHost = WaveCTestFixtures.CreateSimpleObjectHost("simp_unrelated", new Vector3(20f, 0f, 0f));
 
         var attachedSfxHost = WaveCTestFixtures.CreateSoundFxHost("sfx_attached", Vector3.Zero, playFromEntity: true, attachId: simpHost.AssetID);
         var detachedSfxHost = WaveCTestFixtures.CreateSoundFxHost("sfx_detached", Vector3.Zero, playFromEntity: false, attachId: simpHost.AssetID);
@@ -903,7 +903,7 @@ public class GizmoTests
     public void HiddenAndMultiSelectPositionLocal_GetSelectableGizmosEmptyAndTrySelectIgnored()
     {
         var trigHost = WaveCTestFixtures.CreateTriggerHost("trig_vis_1", EvilTriggerAsset.Shape.Box, Vector3.Zero);
-        var simp = new AssetSIMP("simp_vis_2", new Vector3(5f, 0f, 0f), AssetTemplate.Null);
+        var simp = new DynaEnemyIN2Rat("simp_vis_2", new Vector3(5f, 0f, 0f));
         var selected = new List<AssetHost> { trigHost };
 
         var manager = new GizmoManager(() => selected, Vector3.One)
@@ -950,7 +950,7 @@ public class GizmoTests
     [Fact]
     public void DistantGizmoPicking_BeyondTenThousandUnits_HitsAndStartsDrag()
     {
-        var distantSimp = new AssetSIMP("simp_distant", new Vector3(0f, 0f, 25000f), AssetTemplate.Null);
+        var distantSimp = new DynaEnemyIN2Rat("simp_distant", new Vector3(0f, 0f, 25000f));
         var manager = new GizmoManager(() => [AssetHost.FromLegacy(distantSimp, Platform.GameCube)], Vector3.One)
         {
             CurrentGizmoMode = GizmoMode.Position
@@ -973,7 +973,7 @@ public class GizmoTests
     [Fact]
     public void ScaleAll_MixedEntityAndBoxTrigger_ScalesWithParityAndClampsExtremeDrags()
     {
-        var simp = new AssetSIMP("simp_scale_all_parity", Vector3.Zero, AssetTemplate.Null)
+        var simp = new DynaEnemyIN2Rat("simp_scale_all_parity", Vector3.Zero)
         {
             ScaleX = 2f, ScaleY = 2f, ScaleZ = 2f
         };
@@ -1064,8 +1064,8 @@ public class GizmoTests
         const uint sharedId = 0xCAFEBABEu;
 
         // 1. Position drag on two distinct AssetHosts sharing the same AssetID
-        var simpA = new AssetSIMP("dup_simp_a", new Vector3(0f, 0f, 0f), AssetTemplate.Null) { assetID = sharedId };
-        var simpB = new AssetSIMP("dup_simp_b", new Vector3(100f, 0f, 0f), AssetTemplate.Null) { assetID = sharedId };
+        var simpA = new DynaEnemyIN2Rat("dup_simp_a", new Vector3(0f, 0f, 0f)) { assetID = sharedId };
+        var simpB = new DynaEnemyIN2Rat("dup_simp_b", new Vector3(100f, 0f, 0f)) { assetID = sharedId };
         var hostA = AssetHost.FromLegacy(simpA, Platform.GameCube);
         var hostB = AssetHost.FromLegacy(simpB, Platform.GameCube);
 

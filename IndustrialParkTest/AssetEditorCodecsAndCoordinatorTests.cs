@@ -485,14 +485,14 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         var evilScrpHost = WaveBTestFixtures.CreateScriptHost("E_SCRP");
         var evilFogHost = AssetHost.FromEvilHop(new FogAsset { Id = new AssetId(10u), Name = "E_FOG" }, GameVersion.BFBB, Platform.GameCube);
         var evilMvptHost = AssetHost.FromEvilHop(new MovePointAsset { Id = new AssetId(11u), Name = "E_MVPT" }, GameVersion.BFBB, Platform.GameCube);
-        var legacySimpHost = AssetHost.FromLegacy(new AssetSIMP("L_SIMP", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var legacySimpHost = AssetHost.FromLegacy(new DynaEnemyIN2Rat("L_SIMP", Vector3.Zero), Platform.GameCube);
         var evilTrigHost = AssetHost.FromEvilHop(new TriggerAsset { Id = new AssetId(12u), Name = "E_TRIG" }, GameVersion.BFBB, Platform.GameCube);
 
         Assert.True(AssetEditorCapabilityResolver.CanSetupScrp(evilScrpHost));
         Assert.True(AssetEditorCapabilityResolver.CanSetupFog(evilFogHost));
         Assert.True(AssetEditorCapabilityResolver.CanSetupAddSelected(evilMvptHost));
         Assert.True(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(legacySimpHost));
-        Assert.True(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(legacySimpHost));
+        Assert.False(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(legacySimpHost));
         Assert.True(AssetEditorCapabilityResolver.CanSetupCopyPasteTransformation(evilTrigHost));
         Assert.False(AssetEditorCapabilityResolver.CanSetupBakeScaleRot(evilTrigHost));
 
@@ -626,8 +626,8 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.Equal(new NumVector3(11f, 22f, 33f), player.Position);
         Assert.Equal(new NumVector3(1f, 1f, 1f), player.Scale);
 
-        // Legacy AssetSIMP round-trip
-        var legacySimp = new AssetSIMP("L_SIMP", new Vector3(3f, 4f, 5f), AssetTemplate.Null)
+        // Legacy DynaEnemy round-trip
+        var legacySimp = new DynaEnemyIN2Rat("L_SIMP", new Vector3(3f, 4f, 5f))
         {
             ScaleX = 2f,
             ScaleY = 3f,
@@ -636,7 +636,7 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         var legacySimpHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube);
         var legacyTransform = AssetTransformationCoordinator.Default.GetHostTransformation(legacySimpHost);
         Assert.NotNull(legacyTransform);
-        var targetLegacySimp = new AssetSIMP("L_SIMP_2", Vector3.Zero, AssetTemplate.Null);
+        var targetLegacySimp = new DynaEnemyIN2Rat("L_SIMP_2", Vector3.Zero);
         var targetLegacySimpHost = AssetHost.FromLegacy(targetLegacySimp, Platform.GameCube);
         Assert.True(AssetTransformationCoordinator.Default.SetHostTransformation(targetLegacySimpHost, legacyTransform));
         Assert.Equal(3f, (float)targetLegacySimp.PositionX);
@@ -665,11 +665,6 @@ public sealed class AssetEditorCodecsAndCoordinatorTests
         Assert.True(AssetEditorSceneActions.ApplyHostBakeRotation(evilSimpHost, HeadlessArchiveHost.Instance));
         Assert.True(AssetEditorSceneActions.ApplyHostBakeScale(evilSimpHost, HeadlessArchiveHost.Instance));
         Assert.Equal(2, evilNotifies);
-
-        var legacySimp = new AssetSIMP("L_BAKE_SIMP", Vector3.Zero, AssetTemplate.Null);
-        var legacySimpHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube);
-        Assert.True(AssetEditorSceneActions.ApplyHostBakeRotation(legacySimpHost, HeadlessArchiveHost.Instance));
-        Assert.True(AssetEditorSceneActions.ApplyHostBakeScale(legacySimpHost, HeadlessArchiveHost.Instance));
 
         var nonEntityHost = AssetHost.FromEvilHop(new TimerAsset { Id = new AssetId(0x83000031u), Name = "TIMR" }, GameVersion.BFBB, Platform.GameCube);
         Assert.False(AssetEditorSceneActions.ApplyHostBakeRotation(nonEntityHost, HeadlessArchiveHost.Instance));

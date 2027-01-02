@@ -686,7 +686,7 @@ public class EvilHopRenderAdapterGeometryTests
     [Fact]
     public void EvilHopPickupEntityRenderAdapter_LocalWorld_IncludesModelTransformMatrixDuringMovementPreview()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -710,7 +710,7 @@ public class EvilHopRenderAdapterGeometryTests
             var adapter = new EvilHopPickupEntityRenderAdapter(host, pickup);
             adapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             adapter.UpdateMovementPreview(1.0); // localFrameCounter becomes 0 -> RotationY(0) == Identity
 
             // At frame 0, LocalWorld with MovementPreview must match CalculateTransformation's world (including modelTransform)
@@ -727,7 +727,7 @@ public class EvilHopRenderAdapterGeometryTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 

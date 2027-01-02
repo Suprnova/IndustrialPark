@@ -80,7 +80,7 @@ public sealed class HostLifecycleAndBoundedUndoTests
         Assert.True(evilHost.IsEvilHopBacked);
         Assert.Null(evilHost.LegacyAsset);
 
-        var legacyCounter = new AssetSIMP("SUB_LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyCounter = new DynaEnemyIN2Rat("SUB_LEGACY_SIMP", SharpDX.Vector3.Zero);
         legacyCounter.SetGame(GameVersion.Incredibles);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
 

@@ -151,11 +151,8 @@ public class ArchiveModelBakeLocaleAndMinfTests
             var minfHost = AssetHost.FromEvilHop(minf, GameVersion.BFBB, Platform.GameCube);
             archive.AddNewAssetHost(minfHost, layer);
 
-            var simp = new AssetSIMP("snap_simp", Vector3.Zero, AssetTemplate.Simple_Object)
-            {
-                Model = minfHost.AssetID
-            };
-            archive.AddNewAsset(simp, layer);
+            var simp = WaveCTestFixtures.CreateSimpleObjectHost("snap_simp", Vector3.Zero, modelId: minfHost.AssetID);
+            archive.AddNewAssetHost(simp, layer);
 
             var host = new HeadlessArchiveHost(workspace: new OpenArchivesWorkspaceHost(archive));
             var snapshot = ArchiveScaleSnapshotCapturer.Capture(
@@ -169,7 +166,7 @@ public class ArchiveModelBakeLocaleAndMinfTests
             uint directBakeId = ArchiveModelBakeService.ApplyBakeScaleLocal(archive, minfHost, factor);
             Assert.Equal(directBakeId, workItem.NewAssetId);
 
-            return (workItem.NewAssetName, workItem.NewAssetId, snapshot.BakedModelIdByHostId[simp.assetID]);
+            return (workItem.NewAssetName, workItem.NewAssetId, snapshot.BakedModelIdByHostId[simp.AssetID]);
         });
 
         var invariantResult = RunCapture(CultureInfo.InvariantCulture);

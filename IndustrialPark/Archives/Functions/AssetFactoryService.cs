@@ -527,10 +527,6 @@ public static class AssetFactoryService
         if (host.EvilHopAsset is EvilHop.Assets.EntityAsset evilEntity && evilEntity.Physical.ModelId.Value == 0)
         {
             evilEntity.Physical.ModelId = new EvilHop.Common.AssetId(TemplateModelAssetID);
-            return;
         }
-
-        if (host.LegacyAsset is EntityAsset legacyEntity && legacyEntity.Model == 0)
-            legacyEntity.Model = TemplateModelAssetID;
     }
 }

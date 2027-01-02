@@ -87,24 +87,27 @@ public class GizmoDragSessionLifecycleTests
         }
     }
 
-    private static (GizmoPlacementCalculator Placement, AssetSIMP Simp, AssetHost Host) CreateSingleSimpPlacement(
+    private static (GizmoPlacementCalculator Placement, EvilHop.Assets.SimpleObjectAsset Simp, AssetHost Host) CreateSingleSimpPlacement(
         string name,
         Vector3 position,
         Vector3 rotationEuler = default,
         Vector3? scale = null)
     {
-        var simp = new AssetSIMP(name, position, AssetTemplate.Null)
+        var simp = new EvilHop.Assets.SimpleObjectAsset
         {
-            Yaw = rotationEuler.X,
-            Pitch = rotationEuler.Y,
-            Roll = rotationEuler.Z,
-            ScaleX = scale?.X ?? 1f,
-            ScaleY = scale?.Y ?? 1f,
-            ScaleZ = scale?.Z ?? 1f
+            Id = new EvilHop.Common.AssetId(BKDRHash.Calculate(name)),
+            Name = name,
+            Position = new System.Numerics.Vector3(position.X, position.Y, position.Z),
+            Angle = new System.Numerics.Vector3(
+                MathUtil.DegreesToRadians(rotationEuler.X),
+                MathUtil.DegreesToRadians(rotationEuler.Y),
+                MathUtil.DegreesToRadians(rotationEuler.Z)),
+            Scale = new System.Numerics.Vector3(scale?.X ?? 1f, scale?.Y ?? 1f, scale?.Z ?? 1f)
         };
+        var host = AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube);
 
         var placement = new GizmoPlacementCalculator();
-        placement.RefreshSelectedAssets([simp]);
+        placement.RefreshSelectedHosts([host]);
         return (placement, simp, placement.SelectedHosts[0]);
     }
 
@@ -447,7 +450,7 @@ public class GizmoDragSessionLifecycleTests
             Vector3.One,
             rotationLocalAxis: false,
             renderContext: null));
-        Assert.Equal(25f, (float)simp.Yaw, 3);
+        Assert.Equal(25f, MathUtil.RadiansToDegrees(simp.Angle.X), 3);
         session.Finish(renderContext: null, getArchiveSessions: null);
 
         // 3. Scale mode -> OriginalScales only (and scale transform works)
@@ -467,7 +470,7 @@ public class GizmoDragSessionLifecycleTests
             Vector3.One,
             rotationLocalAxis: false,
             renderContext: null));
-        Assert.NotEqual(initialScale.X, (float)simp.ScaleX);
+        Assert.NotEqual(initialScale.X, simp.Scale.X);
         session.Finish(renderContext: null, getArchiveSessions: null);
     }
 }

@@ -16,7 +16,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
 using EvilLink = EvilHop.Assets.Link;
-using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
 using LegacyLink = IndustrialPark.Assets.Link;
 using NumVector3 = System.Numerics.Vector3;
 using Vector3 = SharpDX.Vector3;
@@ -219,30 +218,15 @@ public class SceneStateFogAndSettingsTests
     [Fact]
     public void ReflectionAudit_NoOrphanedDontRenderFieldsOrRetiredWaveCLegacyCodecsRemain()
     {
-        const BindingFlags AllStatic = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-        const BindingFlags AllMembers = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
-
-        // 1. Surviving EntityAsset and AssetSIMP have no static dontRender fields or DontRender properties.
-        Type[] placeableTypes =
-        [
-            typeof(LegacyEntityAsset),
-            typeof(AssetSIMP),
-        ];
-
-        foreach (Type type in placeableTypes)
-        {
-            FieldInfo[] dontRenderFields = type
-                .GetFields(AllStatic)
-                .Where(f => string.Equals(f.Name, "dontRender", StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            Assert.Empty(dontRenderFields);
-
-            PropertyInfo dontRenderProp = type.GetProperty("DontRender", AllMembers);
-            Assert.Null(dontRenderProp);
-        }
+        // 1. Retired legacy entity codecs and render adapter are removed from IndustrialPark assembly.
+        var assembly = typeof(SceneStateService).Assembly;
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.EntityAsset"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetSIMP"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetWithMotion"));
+        Assert.Null(assembly.GetType("IndustrialPark.Assets.IVolumeAsset"));
+        Assert.Null(assembly.GetType("IndustrialPark.EntityRenderAdapter"));
 
         // 2. Retired legacy codecs are removed from IndustrialPark assembly.
-        var assembly = typeof(SceneStateService).Assembly;
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetMINF"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetCAM"));
         Assert.Null(assembly.GetType("IndustrialPark.Assets.AssetFOG"));

@@ -501,16 +501,17 @@ public class PickingMathAndPruningTests
         RenderWareModelFile multiAtomicModel = CreateMultiAtomicModelWithDecoys();
         assetRenderer.AddModelAdapter(new FakeModelAdapter(modelId, multiAtomicModel));
 
-        var entity = new AssetSIMP("test_simp", new Vector3(0f, 0f, 10f), AssetTemplate.Null)
+        var entity = new EvilHop.Assets.SimpleObjectAsset
         {
-            assetID = 1,
-            Model = modelId,
-            ScaleX = 1f,
-            ScaleY = 1f,
-            ScaleZ = 3f,
-            isSelected = true,
+            Id = new EvilHop.Common.AssetId(1u),
+            Name = "test_simp",
+            Position = new System.Numerics.Vector3(0f, 0f, 10f),
+            Scale = new System.Numerics.Vector3(1f, 1f, 3f),
         };
-        var adapter = new EntityRenderAdapter(entity, assetRenderer);
+        entity.Physical.ModelId = new EvilHop.Common.AssetId(modelId);
+        var host = AssetHost.FromEvilHop(entity, GameVersion.BFBB, Platform.GameCube);
+        host.IsSelected = true;
+        var adapter = new EvilHopEntityRenderAdapter(host, entity, assetRenderer);
         adapter.CalculateTransformation(sharpRenderer);
 
         // Local z = +2 with ScaleZ = 3 and PositionZ = 10 => world z = 16.
@@ -521,16 +522,16 @@ public class PickingMathAndPruningTests
         Assert.Equal(14f, modelHit.Value, precision: 3);
 
         // Fallback to cube geometry when no model is loaded
-        var fallbackEntity = new AssetSIMP("test_simp_cube", new Vector3(0f, 0f, 10f), AssetTemplate.Null)
+        var fallbackEntity = new EvilHop.Assets.SimpleObjectAsset
         {
-            assetID = 2,
-            Model = 0,
-            ScaleX = 2f,
-            ScaleY = 2f,
-            ScaleZ = 2f,
-            isSelected = true,
+            Id = new EvilHop.Common.AssetId(2u),
+            Name = "test_simp_cube",
+            Position = new System.Numerics.Vector3(0f, 0f, 10f),
+            Scale = new System.Numerics.Vector3(2f, 2f, 2f),
         };
-        var fallbackAdapter = new EntityRenderAdapter(fallbackEntity, assetRenderer);
+        var fallbackHost = AssetHost.FromEvilHop(fallbackEntity, GameVersion.BFBB, Platform.GameCube);
+        fallbackHost.IsSelected = true;
+        var fallbackAdapter = new EvilHopEntityRenderAdapter(fallbackHost, fallbackEntity, assetRenderer);
         fallbackAdapter.CalculateTransformation(sharpRenderer);
 
         // Cube spans [-0.5, +0.5], scaled by fallbackScale 0.5 => [-0.25, +0.25],

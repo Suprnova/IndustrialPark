@@ -309,13 +309,9 @@ public class Phase2NonEntityDecouplingTests
         renderer.AddToRenderingDictionary(modl);
         renderer.AddModelAdapter(minf);
 
-        // 1) AssetSIMP via MINF
-        var simp = new AssetSIMP("EXPORT_SIMP", Vector3.Zero, AssetTemplate.Simple_Object)
-        {
-            assetID = 0x4010u,
-            Model = minf.AssetID
-        };
-        Assert.True(renderer.TryResolveExportableModel(simp, out var simpModl, out var simpName, out _, out var simpSkipped));
+        // 1) EvilHop SimpleObjectAsset via MINF
+        var simpHost = WaveCTestFixtures.CreateSimpleObjectHost("EXPORT_SIMP", Vector3.Zero, modelId: minf.AssetID, id: 0x4010u);
+        Assert.True(renderer.TryResolveExportableModel(simpHost, out var simpModl, out var simpName, out _, out var simpSkipped));
         Assert.Same(modl, simpModl);
         Assert.Equal("EXPORT_SIMP", simpName);
         Assert.Null(simpSkipped);
@@ -346,7 +342,7 @@ public class Phase2NonEntityDecouplingTests
 
         // 5) Hidden type is skipped without error
         renderer.Visibility.SetHidden(AssetType.SimpleObject, true);
-        Assert.False(renderer.TryResolveExportableModel(simp, out _, out _, out _, out var hiddenSkipped));
+        Assert.False(renderer.TryResolveExportableModel(simpHost, out _, out _, out _, out var hiddenSkipped));
         Assert.Null(hiddenSkipped);
     }
 
@@ -455,11 +451,13 @@ public class Phase2NonEntityDecouplingTests
     private sealed class SimpleArchiveContext : IArchiveContext
     {
         private readonly Dictionary<uint, Asset> assets = new();
+        private readonly Dictionary<uint, IndustrialPark.Archives.AssetHost> hosts = new();
         public void Add(Asset asset) => assets[asset.assetID] = asset;
-        public bool AssetExists(uint assetId) => assets.ContainsKey(assetId);
+        public void AddHost(IndustrialPark.Archives.AssetHost host) => hosts[host.AssetID] = host;
+        public bool AssetExists(uint assetId) => hosts.ContainsKey(assetId) || assets.ContainsKey(assetId);
         public string GetAssetName(uint assetId) => assetId.ToString("X8");
-        public bool ContainsAssetInOpenArchives(uint assetId) => assets.ContainsKey(assetId);
-        public bool TryGetHost(uint assetId, out IndustrialPark.Archives.AssetHost host) { host = null; return false; }
+        public bool ContainsAssetInOpenArchives(uint assetId) => AssetExists(assetId);
+        public bool TryGetHost(uint assetId, out IndustrialPark.Archives.AssetHost host) => hosts.TryGetValue(assetId, out host);
         public bool TryGetAsset(uint assetId, out Asset asset) => assets.TryGetValue(assetId, out asset);
         public bool TryGetAsset<T>(uint assetId, out T asset) where T : Asset
         {
@@ -518,19 +516,16 @@ public class Phase2NonEntityDecouplingTests
     [Fact]
     public void DynaRingRenderAdapter_LocalWorld_CachesDriverLookupAndInvalidatesOnAddRemove()
     {
-        var driver = new AssetSIMP("RING_DRIVER", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object)
-        {
-            assetID = 0x5201u,
-        };
+        var driverHost = WaveCTestFixtures.CreateSimpleObjectHost("RING_DRIVER", new Vector3(1f, 2f, 3f), id: 0x5201u);
         var context = new SimpleArchiveContext();
-        context.Add(driver);
+        context.AddHost(driverHost);
 
         var ring = new EvilHop.Assets.RingDynamicAsset
         {
             Id = new AssetId(0x5202u),
             Name = "RING_DRIVEN"
         };
-        ring.Physical.DrivenById = new AssetId(driver.assetID);
+        ring.Physical.DrivenById = new AssetId(driverHost.AssetID);
         ring.Physical.Location = new System.Numerics.Vector3(4f, 5f, 6f);
         ring.Physical.Scale = System.Numerics.Vector3.One;
         var ringHost = AssetHost.FromEvilHop(ring, GameVersion.BFBB, Platform.GameCube);
@@ -540,10 +535,10 @@ public class Phase2NonEntityDecouplingTests
         var ringAdapter = new EvilHopRingDynaRenderAdapter(ringHost, ring, context);
         ringAdapter.CalculateTransformation(null);
 
-        bool prevPreview = EntityRenderAdapter.MovementPreview;
+        bool prevPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             // Negative lookup (driver not yet registered) is cached until RenderAdaptersVersion changes.
             int lookups0 = assetRenderer.RenderAdapterLookupCount;
@@ -552,7 +547,7 @@ public class Phase2NonEntityDecouplingTests
             Assert.Equal(lookups0 + 1, assetRenderer.RenderAdapterLookupCount);
 
             // Adding driver invalidates cache and resolves once across repeated frames.
-            var driverAdapter = new EntityRenderAdapter(driver, assetRenderer, context);
+            var driverAdapter = new EvilHopEntityRenderAdapter(driverHost, (EvilHop.Assets.SimpleObjectAsset)driverHost.EvilHopAsset, assetRenderer, context);
             driverAdapter.CalculateTransformation(null);
             assetRenderer.AddRenderAdapter(driverAdapter);
 
@@ -561,13 +556,13 @@ public class Phase2NonEntityDecouplingTests
             Assert.Equal(lookups0 + 2, assetRenderer.RenderAdapterLookupCount);
 
             // Removing driver invalidates cache again.
-            assetRenderer.RemoveRenderAdapter(driver.assetID);
+            assetRenderer.RemoveRenderAdapter(driverHost.AssetID);
             _ = ringAdapter.LocalWorld(sharpRenderer);
             Assert.Equal(lookups0 + 3, assetRenderer.RenderAdapterLookupCount);
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = prevPreview;
+            EntityRenderAdapterHelpers.MovementPreview = prevPreview;
         }
     }
 

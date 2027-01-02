@@ -220,11 +220,8 @@ public class ArchiveScaleSnapshotCapturerTests
         var legacyModlHost = AssetHost.FromLegacy(legacyModl, Platform.GameCube);
         Assert.False(legacyModlHost.IsEvilHopBacked);
         legacyModlArchive.AddNewAssetHost(legacyModlHost, legacyModlLayer);
-        var legacyModlSimp = new AssetSIMP("SIMP_EQUIV_MODL", Vector3.Zero, AssetTemplate.Simple_Object)
-        {
-            Model = legacyModlHost.AssetID
-        };
-        legacyModlArchive.AddNewAsset(legacyModlSimp, legacyModlLayer);
+        var legacyModlSimp = WaveCTestFixtures.CreateSimpleObjectHost("SIMP_EQUIV_MODL", Vector3.Zero, modelId: legacyModlHost.AssetID);
+        legacyModlArchive.AddNewAssetHost(legacyModlSimp, legacyModlLayer);
 
         var evilModlSnap = ArchiveScaleSnapshotCapturer.Capture(
             evilModlArchive,
@@ -241,7 +238,7 @@ public class ArchiveScaleSnapshotCapturerTests
         Assert.Equal(evilModlItem.NewAssetName, legacyModlItem.NewAssetName);
         Assert.Equal(evilModlItem.NewAssetId, legacyModlItem.NewAssetId);
         Assert.Equal(evilModlItem.DetachedRecord.Data, legacyModlItem.DetachedRecord.Data);
-        Assert.Equal(evilModlSnap.BakedModelIdByHostId[evilModlSimp.AssetID], legacyModlSnap.BakedModelIdByHostId[legacyModlSimp.assetID]);
+        Assert.Equal(evilModlSnap.BakedModelIdByHostId[evilModlSimp.AssetID], legacyModlSnap.BakedModelIdByHostId[legacyModlSimp.AssetID]);
 
         // Mutate live legacy MODL buffer after capture -> snapshot buffer must remain detached
         byte originalByte = legacyModlItem.DetachedRecord.Data[0];

@@ -367,11 +367,4 @@ public sealed class GizmoTransformEngine
         }
         target.Position = position;
     }
-
-    /// <summary>
-    /// Writes normalized (min, max) bounds onto an <see cref="IVolumeAsset"/> without
-    /// triggering intermediate min/max swaps inside <c>FixPosition()</c>.
-    /// </summary>
-    public static void SetNormalizedAxisBounds(IVolumeAsset box, GizmoType axis, float boundA, float boundB) =>
-        GizmoScaleTransformHelper.SetNormalizedAxisBounds(box, axis, boundA, boundB);
 }

@@ -146,12 +146,12 @@ public sealed class HostFirstArchiveSessionTests
     public void IArchiveSession_LegacyDefaultProjections_ReturnOnlyLegacyBackedHosts_AndPreserveNativeHosts()
     {
         var evilHost = CreateEvilHopMarkerHost(0xBB000001u, "NATIVE_MRKR", Platform.Xbox);
-        var legacyTrig = new AssetSIMP("LEGACY_XBOX_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyTrig = new DynaEnemyIN2Rat("LEGACY_XBOX_SIMP", Vector3.Zero);
         var legacyHost = AssetHost.FromLegacy(legacyTrig, Platform.Xbox, legacyTrig.alignment);
-        var untrackedLegacy = new AssetSIMP("UNTRACKED_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var untrackedLegacy = new DynaEnemyIN2Rat("UNTRACKED_SIMP", Vector3.Zero);
 
         var evilDependent = CreateEvilHopMarkerHost(0xBB000002u, "NATIVE_DEP_MRKR", Platform.Xbox);
-        var legacyDependent = new AssetSIMP("LEGACY_DEP_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyDependent = new DynaEnemyIN2Rat("LEGACY_DEP_SIMP", Vector3.Zero);
         var legacyDependentHost = AssetHost.FromLegacy(legacyDependent, Platform.Xbox, legacyDependent.alignment);
 
         var session = new MinimalHostSession { Platform = Platform.Xbox };
@@ -194,7 +194,7 @@ public sealed class HostFirstArchiveSessionTests
     {
         var selectionManager = new AssetSelectionManager();
         var evilMarkerHost = CreateEvilHopMarkerHost(0xCC000001u, $"EVIL_MRKR_{platform}", platform, 0f, 0f, 0f);
-        var legacyTrig = new AssetSIMP($"LEGACY_SIMP_{platform}", new Vector3(4f, 0f, 0f), AssetTemplate.Simple_Object);
+        var legacyTrig = new DynaEnemyIN2Rat($"LEGACY_SIMP_{platform}", new Vector3(4f, 0f, 0f));
         var legacyHost = AssetHost.FromLegacy(legacyTrig, platform, legacyTrig.alignment);
 
         selectionManager.SetSelected([evilMarkerHost, legacyHost]);

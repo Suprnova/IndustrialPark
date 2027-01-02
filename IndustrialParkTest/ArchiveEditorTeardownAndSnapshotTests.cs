@@ -591,7 +591,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
     public async Task SaveSnapshot_WritesPreMutationStateOffThread_AndAppliesPostSaveStateOnUiThread()
     {
         var archive = CreateHeadlessArchive();
-        var timer = new AssetSIMP("SNAP_FOG", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x11223344u, PositionX = 2.5f };
+        var timer = new DynaEnemyIN2Rat("SNAP_FOG", SharpDX.Vector3.Zero) { assetID = 0x11223344u, PositionX = 2.5f };
         timer.SetGame(GameVersion.BFBB);
         archive.AddNewAssetHost(AssetHost.FromLegacy(timer, Platform.GameCube), 0);
         byte[] expectedBytes = (byte[])archive.GetHost(0x11223344u).ToAssetRecord(archive.Game, archive.Platform).Data.Clone();
@@ -605,7 +605,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
 
             // Mutate live archive after UI-thread snapshot capture
             timer.PositionX = 99.0f;
-            var addedLater = new AssetSIMP("LATER_FOG", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x55667788u, PositionX = 7.0f };
+            var addedLater = new DynaEnemyIN2Rat("LATER_FOG", SharpDX.Vector3.Zero) { assetID = 0x55667788u, PositionX = 7.0f };
             addedLater.SetGame(GameVersion.BFBB);
             archive.AddNewAssetHost(AssetHost.FromLegacy(addedLater, Platform.GameCube), 0);
 
@@ -689,14 +689,14 @@ public class ArchiveEditorTeardownAndSnapshotTests
     public async Task IniExportSnapshot_IsolatesExportedIniFromPostCaptureMutation()
     {
         var archive = CreateHeadlessArchive();
-        var timer = new AssetSIMP("INI_SNAP_FOG", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x22334455u, PositionX = 1.5f };
+        var timer = new DynaEnemyIN2Rat("INI_SNAP_FOG", SharpDX.Vector3.Zero) { assetID = 0x22334455u, PositionX = 1.5f };
         timer.SetGame(GameVersion.BFBB);
         archive.AddNewAssetHost(AssetHost.FromLegacy(timer, Platform.GameCube), 0);
 
         var containerSnapshot = archive.CaptureIniExportSnapshot();
 
         // Mutate live archive after snapshot capture
-        var addedLater = new AssetSIMP("INI_MUTATED_LATER", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x66778899u, PositionX = 9.0f };
+        var addedLater = new DynaEnemyIN2Rat("INI_MUTATED_LATER", SharpDX.Vector3.Zero) { assetID = 0x66778899u, PositionX = 9.0f };
         addedLater.SetGame(GameVersion.BFBB);
         archive.AddNewAssetHost(AssetHost.FromLegacy(addedLater, Platform.GameCube), 0);
 
@@ -724,7 +724,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
     public async Task ReportSnapshot_GeneratesPreMutationReportOffThread()
     {
         var archive = CreateHeadlessArchive();
-        var timer = new AssetSIMP("REPORT_FOG", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x33445566u, PositionX = 3.0f };
+        var timer = new DynaEnemyIN2Rat("REPORT_FOG", SharpDX.Vector3.Zero) { assetID = 0x33445566u, PositionX = 3.0f };
         timer.SetGame(GameVersion.BFBB);
         archive.AddNewAssetHost(AssetHost.FromLegacy(timer, Platform.GameCube), 0);
 
@@ -737,7 +737,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
             ArchiveReportSnapshot snapshot = ArchiveTransformer.CaptureReportSnapshot(archive, unsavedChanges: false);
 
             // Mutate live archive after snapshot capture
-            var addedLater = new AssetSIMP("REPORT_ADDED_LATER", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x778899AAu, PositionX = 5.0f };
+            var addedLater = new DynaEnemyIN2Rat("REPORT_ADDED_LATER", SharpDX.Vector3.Zero) { assetID = 0x778899AAu, PositionX = 5.0f };
             addedLater.SetGame(GameVersion.BFBB);
             archive.AddNewAssetHost(AssetHost.FromLegacy(addedLater, Platform.GameCube), 0);
 
@@ -821,9 +821,9 @@ public class ArchiveEditorTeardownAndSnapshotTests
         var evilDstOnly = new CameraCurveAsset { Id = new AssetId(0x01000003u), Name = "EVIL_DST_ONLY" };
         var evilModSrc = new CameraCurveAsset { Id = new AssetId(0x01000002u), Name = "EVIL_MOD", TransitionTime = 1.0f };
         var evilModDst = new CameraCurveAsset { Id = new AssetId(0x01000002u), Name = "EVIL_MOD", TransitionTime = 2.0f };
-        var legacySameSrc = new AssetSIMP("LEGACY_SAME", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x02000001u, PositionX = 5.0f };
+        var legacySameSrc = new DynaEnemyIN2Rat("LEGACY_SAME", SharpDX.Vector3.Zero) { assetID = 0x02000001u, PositionX = 5.0f };
         legacySameSrc.SetGame(GameVersion.BFBB);
-        var legacySameDst = new AssetSIMP("LEGACY_SAME", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x02000001u, PositionX = 5.0f };
+        var legacySameDst = new DynaEnemyIN2Rat("LEGACY_SAME", SharpDX.Vector3.Zero) { assetID = 0x02000001u, PositionX = 5.0f };
         legacySameDst.SetGame(GameVersion.BFBB);
 
         source.AddNewAssetHost(AssetHost.FromEvilHop(evilSrcOnly, GameVersion.BFBB, Platform.GameCube), 0);
@@ -840,7 +840,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
         // Mutate both live archives after UI-thread snapshot capture
         evilModSrc.TransitionTime = 2.0f; // would make it identical if not detached
         legacySameSrc.PositionX = 99.0f;       // would make it modified if not detached
-        var lateDestAsset = new AssetSIMP("LATE_DST", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x09999999u, PositionX = 1.0f };
+        var lateDestAsset = new DynaEnemyIN2Rat("LATE_DST", SharpDX.Vector3.Zero) { assetID = 0x09999999u, PositionX = 1.0f };
         lateDestAsset.SetGame(GameVersion.BFBB);
         destination.AddNewAssetHost(AssetHost.FromLegacy(lateDestAsset, Platform.GameCube), 0);
 
@@ -999,7 +999,7 @@ public class ArchiveEditorTeardownAndSnapshotTests
         {
             assetID = 0x30000004u
         };
-        var legacyScript = new AssetSIMP("LEGACY_FOG", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x30000005u, PositionX = 4.5f };
+        var legacyScript = new DynaEnemyIN2Rat("LEGACY_FOG", SharpDX.Vector3.Zero) { assetID = 0x30000005u, PositionX = 4.5f };
         legacyScript.SetGame(GameVersion.BFBB);
 
         archive.AddNewAssetHost(AssetHost.FromEvilHop(evilCurve, GameVersion.BFBB, Platform.GameCube), 0);

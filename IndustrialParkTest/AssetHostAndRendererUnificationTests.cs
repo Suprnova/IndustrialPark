@@ -119,9 +119,9 @@ public sealed class AssetHostAndRendererUnificationTests
 
     private static IDisposable UseMovementPreview(bool enabled)
     {
-        bool previous = EntityRenderAdapter.MovementPreview;
-        EntityRenderAdapter.MovementPreview = enabled;
-        return new ActionDisposable(() => EntityRenderAdapter.MovementPreview = previous);
+        bool previous = EntityRenderAdapterHelpers.MovementPreview;
+        EntityRenderAdapterHelpers.MovementPreview = enabled;
+        return new ActionDisposable(() => EntityRenderAdapterHelpers.MovementPreview = previous);
     }
 
     private sealed class ActionDisposable(Action dispose) : IDisposable
@@ -248,7 +248,7 @@ public sealed class AssetHostAndRendererUnificationTests
         var evilHost = AssetHost.FromEvilHop(evilTimer, GameVersion.BFBB, Platform.GameCube);
         archive.AddNewAssetHost(evilHost, 0);
 
-        var legacyMrkr = new AssetSIMP("CTX_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyMrkr = new DynaEnemyIN2Rat("CTX_LEGACY_SIMP", Vector3.Zero);
         legacyMrkr.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyMrkr, Platform.GameCube);
         archive.AddNewAssetHost(legacyHost, 0);
@@ -283,23 +283,23 @@ public sealed class AssetHostAndRendererUnificationTests
         surf.Uvfxs[0].TranslationSpeed = new System.Numerics.Vector3(1.5f, -2.5f, 0.5f);
         var surfHost = AssetHost.FromEvilHop(surf, GameVersion.BFBB, Platform.GameCube);
 
-        var simp = new AssetSIMP("LEGACY_DRIVEN_SIMP", Vector3.Zero, 0u);
-        simp.SetGame(GameVersion.BFBB);
-        simp.PositionX = 12f;
-        simp.PositionY = 20f;
-        simp.PositionZ = 30f;
-        simp.Surface = surfHost.AssetID;
-        simp.Links =
-        [
-            new LegacyLink(GameVersion.BFBB)
-            {
-                TargetAsset = platHost.AssetID,
-                EventSendID = (ushort)BFBBEvent.Drivenby
-            }
-        ];
+        var simp = new SimpleObjectAsset
+        {
+            Id = new AssetId(BKDRHash.Calculate("EVIL_DRIVEN_SIMP")),
+            Name = "EVIL_DRIVEN_SIMP",
+            Position = new System.Numerics.Vector3(12f, 20f, 30f),
+            Scale = System.Numerics.Vector3.One
+        };
+        simp.Physical.SurfaceId = new AssetId(surfHost.AssetID);
+        simp.Links.Add(new EvilHop.Assets.Link
+        {
+            DestinationAssetId = new AssetId(platHost.AssetID),
+            DestinationEvent = (short)BFBBEvent.Drivenby
+        });
+        var simpHost = AssetHost.FromEvilHop(simp, GameVersion.BFBB, Platform.GameCube);
 
         var context = new StubArchiveContext(platHost, surfHost);
-        var simpAdapter = new EntityRenderAdapter(simp, archiveContext: context);
+        var simpAdapter = new EvilHopEntityRenderAdapter(simpHost, simp, archiveContext: context);
 
         using var _ = UseMovementPreview(true);
         simpAdapter.CalculateTransformation(null);
@@ -428,7 +428,7 @@ public sealed class AssetHostAndRendererUnificationTests
         evilSimp.Physical.ModelId = new AssetId(modelId);
         var evilHost = AssetHost.FromEvilHop(evilSimp, GameVersion.BFBB, Platform.GameCube);
 
-        var legacySimp = new AssetSIMP("RENDER_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { Model = modelId };
+        var legacySimp = new DynaEnemyIN2Rat("RENDER_LEGACY_SIMP", Vector3.Zero) { Model = modelId };
         var legacyHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube);
 
         var renderContext = new RecordingRenderContext();
@@ -532,7 +532,7 @@ public sealed class AssetHostAndRendererUnificationTests
             new MarkerAsset { Id = new AssetId(BKDRHash.Calculate("DEL_EVIL_MRKR")), Name = "DEL_EVIL_MRKR" },
             GameVersion.BFBB,
             Platform.GameCube);
-        var legacyMarker = new AssetSIMP("DEL_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyMarker = new DynaEnemyIN2Rat("DEL_LEGACY_SIMP", Vector3.Zero);
         legacyMarker.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyMarker, Platform.GameCube);
 

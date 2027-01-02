@@ -10,8 +10,6 @@ using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Xunit;
-using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
-using LegacyLink = IndustrialPark.Assets.Link;
 using NumVector3 = System.Numerics.Vector3;
 using Vector3 = SharpDX.Vector3;
 
@@ -142,14 +140,6 @@ public class MovementPreviewTransformCacheTests
         return renderer;
     }
 
-    private static LegacyLink CreateDrivenByLink(uint driverId, bool useRotation) =>
-        new(GameVersion.BFBB)
-        {
-            EventSendBFBB = BFBBEvent.Drivenby,
-            TargetAsset = driverId,
-            FloatParameter1 = useRotation ? 1f : 0f
-        };
-
     private static EvilHop.Assets.Link CreateEvilHopDrivenByLink(uint driverId, bool useRotation) =>
         new()
         {
@@ -219,16 +209,16 @@ public class MovementPreviewTransformCacheTests
     }
 
     private static Matrix ReferenceUncachedDriven(
-        LegacyEntityAsset child,
+        EntityAsset child,
         Vector3 driverRestPos,
         bool useRotation,
         Matrix driverRotation,
         Matrix driverWorld)
     {
-        Matrix localTransform = Matrix.Scaling(child.ScaleVector)
-            * Matrix.RotationYawPitchRoll(child.YawRadians, child.PitchRadians, child.RollRadians);
+        Matrix localTransform = Matrix.Scaling(ToSharp(child.Scale))
+            * Matrix.RotationYawPitchRoll(child.Angle.X, child.Angle.Y, child.Angle.Z);
         return localTransform
-            * Matrix.Translation(child.PositionVector - driverRestPos)
+            * Matrix.Translation(ToSharp(child.Position) - driverRestPos)
             * (useRotation ? driverRotation : Matrix.Identity)
             * Matrix.Translation(Vector3.TransformCoordinate(Vector3.Zero, driverWorld));
     }
@@ -236,7 +226,7 @@ public class MovementPreviewTransformCacheTests
     [Fact]
     public void BitIdenticalParity_Across120Frames_AllMotionDriverSkyboxPickupVillainAndRingTopologies()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var sceneState = new SceneStateService();
@@ -323,58 +313,75 @@ public class MovementPreviewTransformCacheTests
             refPendEval.Reset();
 
             // 4. Single-driver child (driven by mechPlat)
-            var singleChild = new AssetSIMP("SINGLE_CHILD", new Vector3(-2f, 4f, 9f), AssetTemplate.Null)
+            var singleChild = new SimpleObjectAsset
             {
-                assetID = 0x94000004u,
-                ScaleX = 1.2f, ScaleY = 0.9f, ScaleZ = 1.3f,
-                Yaw = 12f, Pitch = 4f, Roll = 8f,
-                Links = [CreateDrivenByLink(mechPlat.Id.Value, useRotation: true)]
+                Id = new AssetId(0x94000004u),
+                Name = "SINGLE_CHILD",
+                Position = new NumVector3(-2f, 4f, 9f),
+                Scale = new NumVector3(1.2f, 0.9f, 1.3f),
+                Angle = new NumVector3(MathUtil.DegreesToRadians(12f), MathUtil.DegreesToRadians(4f), MathUtil.DegreesToRadians(8f))
             };
-            context.Add(singleChild);
-            var singleChildAdapter = new EntityRenderAdapter(singleChild, renderer.Assets, context);
+            singleChild.Links.Add(CreateEvilHopDrivenByLink(mechPlat.Id.Value, useRotation: true));
+            var singleChildHost = AssetHost.FromEvilHop(singleChild, GameVersion.BFBB, Platform.GameCube);
+            context.Add(singleChildHost);
+            var singleChildAdapter = new EvilHopEntityRenderAdapter(singleChildHost, singleChild, renderer.Assets, context);
             singleChildAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(singleChildAdapter);
 
             // 5. 3-deep chained driver: chainLeaf -> chainMid -> pendPlat
-            var chainMid = new AssetSIMP("CHAIN_MID", new Vector3(2f, 12f, 4f), AssetTemplate.Null)
+            var chainMid = new SimpleObjectAsset
             {
-                assetID = 0x94000005u,
-                ScaleX = 1f, ScaleY = 1f, ScaleZ = 1f,
-                Yaw = 5f, Pitch = 0f, Roll = 0f,
-                Links = [CreateDrivenByLink(pendPlat.Id.Value, useRotation: true)]
+                Id = new AssetId(0x94000005u),
+                Name = "CHAIN_MID",
+                Position = new NumVector3(2f, 12f, 4f),
+                Scale = NumVector3.One,
+                Angle = new NumVector3(MathUtil.DegreesToRadians(5f), 0f, 0f)
             };
-            context.Add(chainMid);
-            var chainMidAdapter = new EntityRenderAdapter(chainMid, renderer.Assets, context);
+            chainMid.Links.Add(CreateEvilHopDrivenByLink(pendPlat.Id.Value, useRotation: true));
+            var chainMidHost = AssetHost.FromEvilHop(chainMid, GameVersion.BFBB, Platform.GameCube);
+            context.Add(chainMidHost);
+            var chainMidAdapter = new EvilHopEntityRenderAdapter(chainMidHost, chainMid, renderer.Assets, context);
             chainMidAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(chainMidAdapter);
 
-            var chainLeaf = new AssetSIMP("CHAIN_LEAF", new Vector3(4f, 13f, 5f), AssetTemplate.Null)
+            var chainLeaf = new SimpleObjectAsset
             {
-                assetID = 0x94000006u,
-                ScaleX = 0.8f, ScaleY = 1.2f, ScaleZ = 0.7f,
-                Yaw = 20f, Pitch = 3f, Roll = 6f,
-                Links = [CreateDrivenByLink(chainMid.assetID, useRotation: false)]
+                Id = new AssetId(0x94000006u),
+                Name = "CHAIN_LEAF",
+                Position = new NumVector3(4f, 13f, 5f),
+                Scale = new NumVector3(0.8f, 1.2f, 0.7f),
+                Angle = new NumVector3(MathUtil.DegreesToRadians(20f), MathUtil.DegreesToRadians(3f), MathUtil.DegreesToRadians(6f))
             };
-            context.Add(chainLeaf);
-            var chainLeafAdapter = new EntityRenderAdapter(chainLeaf, renderer.Assets, context);
+            chainLeaf.Links.Add(CreateEvilHopDrivenByLink(chainMid.Id.Value, useRotation: false));
+            var chainLeafHost = AssetHost.FromEvilHop(chainLeaf, GameVersion.BFBB, Platform.GameCube);
+            context.Add(chainLeafHost);
+            var chainLeafAdapter = new EvilHopEntityRenderAdapter(chainLeafHost, chainLeaf, renderer.Assets, context);
             chainLeafAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(chainLeafAdapter);
 
             // 6. Cyclic-driver pair: cycleA <-> cycleB
-            var cycleA = new AssetSIMP("CYCLE_A", new Vector3(10f, 0f, 0f), AssetTemplate.Null)
+            var cycleA = new SimpleObjectAsset
             {
-                assetID = 0x94000007u,
-                Links = [CreateDrivenByLink(0x94000008u, useRotation: false)]
+                Id = new AssetId(0x94000007u),
+                Name = "CYCLE_A",
+                Position = new NumVector3(10f, 0f, 0f),
+                Scale = NumVector3.One
             };
-            var cycleB = new AssetSIMP("CYCLE_B", new Vector3(20f, 0f, 0f), AssetTemplate.Null)
+            cycleA.Links.Add(CreateEvilHopDrivenByLink(0x94000008u, useRotation: false));
+            var cycleB = new SimpleObjectAsset
             {
-                assetID = 0x94000008u,
-                Links = [CreateDrivenByLink(0x94000007u, useRotation: false)]
+                Id = new AssetId(0x94000008u),
+                Name = "CYCLE_B",
+                Position = new NumVector3(20f, 0f, 0f),
+                Scale = NumVector3.One
             };
-            context.Add(cycleA);
-            context.Add(cycleB);
-            var cycleAdapterA = new EntityRenderAdapter(cycleA, renderer.Assets, context);
-            var cycleAdapterB = new EntityRenderAdapter(cycleB, renderer.Assets, context);
+            cycleB.Links.Add(CreateEvilHopDrivenByLink(0x94000007u, useRotation: false));
+            var cycleHostA = AssetHost.FromEvilHop(cycleA, GameVersion.BFBB, Platform.GameCube);
+            var cycleHostB = AssetHost.FromEvilHop(cycleB, GameVersion.BFBB, Platform.GameCube);
+            context.Add(cycleHostA);
+            context.Add(cycleHostB);
+            var cycleAdapterA = new EvilHopEntityRenderAdapter(cycleHostA, cycleA, renderer.Assets, context);
+            var cycleAdapterB = new EvilHopEntityRenderAdapter(cycleHostB, cycleB, renderer.Assets, context);
             cycleAdapterA.CalculateTransformation(renderer);
             cycleAdapterB.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(cycleAdapterA);
@@ -449,7 +456,7 @@ public class MovementPreviewTransformCacheTests
                 context);
             ringAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             double frameCounter = -1.0;
 
             for (int frame = 0; frame < 120; frame++)
@@ -492,13 +499,13 @@ public class MovementPreviewTransformCacheTests
                 Matrix refMid = ReferenceUncachedDriven(
                     chainMid, ToSharp(pendPlat.Position), true, refPendEval.PlatLocalRotation(), refPend);
                 Matrix refLeaf = ReferenceUncachedDriven(
-                    chainLeaf, chainMid.PositionVector, false, Matrix.Identity, refMid);
+                    chainLeaf, ToSharp(chainMid.Position), false, Matrix.Identity, refMid);
                 AssertMatrixBitIdentical(refLeaf, chainLeafAdapter.LocalWorld(renderer));
                 AssertMatrixBitIdentical(refLeaf, chainLeafAdapter.LocalWorld(renderer));
 
                 // Cyclic pair: A->B breaks at B (falls back to worldB at 20), B->A breaks at A (falls back to worldA at 10)
-                Matrix refCycleA = ReferenceUncachedDriven(cycleA, cycleB.PositionVector, false, Matrix.Identity, cycleAdapterB.World);
-                Matrix refCycleB = ReferenceUncachedDriven(cycleB, cycleA.PositionVector, false, Matrix.Identity, cycleAdapterA.World);
+                Matrix refCycleA = ReferenceUncachedDriven(cycleA, ToSharp(cycleB.Position), false, Matrix.Identity, cycleAdapterB.World);
+                Matrix refCycleB = ReferenceUncachedDriven(cycleB, ToSharp(cycleA.Position), false, Matrix.Identity, cycleAdapterA.World);
                 AssertMatrixBitIdentical(refCycleA, cycleAdapterA.LocalWorld(renderer));
                 AssertMatrixBitIdentical(refCycleB, cycleAdapterB.LocalWorld(renderer));
                 AssertMatrixBitIdentical(refCycleA, cycleAdapterA.LocalWorld(renderer));
@@ -549,14 +556,14 @@ public class MovementPreviewTransformCacheTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void CallCountInvariant_DriverEvaluatedOncePerFrameAcrossRepeatedQueriesAndChildren()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -571,21 +578,25 @@ public class MovementPreviewTransformCacheTests
             renderer.Assets.AddRenderAdapter(countingStub);
 
             const int childCount = 12;
-            var stubChildren = new List<EntityRenderAdapter>(childCount);
+            var stubChildren = new List<EvilHopEntityRenderAdapter>(childCount);
             for (int i = 0; i < childCount; i++)
             {
-                var child = new AssetSIMP($"STUB_CHILD_{i}", new Vector3(i + 1f, 0f, 0f), AssetTemplate.Null)
+                var child = new SimpleObjectAsset
                 {
-                    assetID = 0x94000101u + (uint)i,
-                    Links = [CreateDrivenByLink(stubDriverId, useRotation: true)]
+                    Id = new AssetId(0x94000101u + (uint)i),
+                    Name = $"STUB_CHILD_{i}",
+                    Position = new NumVector3(i + 1f, 0f, 0f),
+                    Scale = NumVector3.One
                 };
-                context.Add(child);
-                var adapter = new EntityRenderAdapter(child, renderer.Assets, context);
+                child.Links.Add(CreateEvilHopDrivenByLink(stubDriverId, useRotation: true));
+                var childHost = AssetHost.FromEvilHop(child, GameVersion.BFBB, Platform.GameCube);
+                context.Add(childHost);
+                var adapter = new EvilHopEntityRenderAdapter(childHost, child, renderer.Assets, context);
                 adapter.CalculateTransformation(renderer);
                 stubChildren.Add(adapter);
             }
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             const int frames = 10;
             const int queriesPerFrame = 5;
@@ -608,14 +619,14 @@ public class MovementPreviewTransformCacheTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void InvalidationChecks_UpdateResetCalculateOrbitParamsPickupModelAndSkyboxCamera()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var sceneState = new SceneStateService();
@@ -639,27 +650,35 @@ public class MovementPreviewTransformCacheTests
             platAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(platAdapter);
 
-            var child = new AssetSIMP("INV_CHILD", new Vector3(1f, 0f, 0f), AssetTemplate.Null)
+            var child = new SimpleObjectAsset
             {
-                assetID = 0x94000302u,
-                Links = [CreateDrivenByLink(plat.Id.Value, useRotation: false)]
+                Id = new AssetId(0x94000302u),
+                Name = "INV_CHILD",
+                Position = new NumVector3(1f, 0f, 0f),
+                Scale = NumVector3.One
             };
-            context.Add(child);
-            var childAdapter = new EntityRenderAdapter(child, renderer.Assets, context);
+            child.Links.Add(CreateEvilHopDrivenByLink(plat.Id.Value, useRotation: false));
+            var childHost = AssetHost.FromEvilHop(child, GameVersion.BFBB, Platform.GameCube);
+            context.Add(childHost);
+            var childAdapter = new EvilHopEntityRenderAdapter(childHost, child, renderer.Assets, context);
             childAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(childAdapter);
 
             // 3-deep grandchild to verify independent root advancement invalidates transitive children
-            var grandChild = new AssetSIMP("INV_GRANDCHILD", new Vector3(2f, 0f, 0f), AssetTemplate.Null)
+            var grandChild = new SimpleObjectAsset
             {
-                assetID = 0x94000303u,
-                Links = [CreateDrivenByLink(child.assetID, useRotation: false)]
+                Id = new AssetId(0x94000303u),
+                Name = "INV_GRANDCHILD",
+                Position = new NumVector3(2f, 0f, 0f),
+                Scale = NumVector3.One
             };
-            context.Add(grandChild);
-            var grandChildAdapter = new EntityRenderAdapter(grandChild, renderer.Assets, context);
+            grandChild.Links.Add(CreateEvilHopDrivenByLink(child.Id.Value, useRotation: false));
+            var grandChildHost = AssetHost.FromEvilHop(grandChild, GameVersion.BFBB, Platform.GameCube);
+            context.Add(grandChildHost);
+            var grandChildAdapter = new EvilHopEntityRenderAdapter(grandChildHost, grandChild, renderer.Assets, context);
             grandChildAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             platAdapter.UpdateMovementPreview(15.0);
             childAdapter.UpdateMovementPreview(15.0);
             grandChildAdapter.UpdateMovementPreview(15.0);
@@ -750,14 +769,14 @@ public class MovementPreviewTransformCacheTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
     [Fact]
     public void ZeroAllocationInvariant_WarmAdaptersAllocateZeroBytesOnLocalWorld()
     {
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var renderer = CreateHeadlessRenderer();
@@ -776,16 +795,6 @@ public class MovementPreviewTransformCacheTests
             var evilPlatAdapter = new EvilHopPlatEntityRenderAdapter(evilPlatHost, evilPlat, renderer.Assets, context);
             evilPlatAdapter.CalculateTransformation(renderer);
             renderer.Assets.AddRenderAdapter(evilPlatAdapter);
-
-            var child = new AssetSIMP("ALLOC_CHILD", new Vector3(12f, 1f, 0f), AssetTemplate.Null)
-            {
-                assetID = 0x94000402u,
-                Links = [CreateDrivenByLink(evilPlat.Id.Value, useRotation: true)]
-            };
-            context.Add(child);
-            var childAdapter = new EntityRenderAdapter(child, renderer.Assets, context);
-            childAdapter.CalculateTransformation(renderer);
-            renderer.Assets.AddRenderAdapter(childAdapter);
 
             var evilChild = new SimpleObjectAsset
             {
@@ -811,16 +820,14 @@ public class MovementPreviewTransformCacheTests
                 context);
             ringAdapter.CalculateTransformation(renderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
 
             // Warm up JIT and caches
             for (int w = 0; w < 3; w++)
             {
-                childAdapter.UpdateMovementPreview(1.0);
                 evilPlatAdapter.UpdateMovementPreview(1.0);
                 evilChildAdapter.UpdateMovementPreview(1.0);
                 ringAdapter.UpdateMovementPreview(1.0);
-                _ = childAdapter.LocalWorld(renderer);
                 _ = evilPlatAdapter.LocalWorld(renderer);
                 _ = evilChildAdapter.LocalWorld(renderer);
                 _ = ringAdapter.LocalWorld(renderer);
@@ -829,14 +836,12 @@ public class MovementPreviewTransformCacheTests
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int f = 0; f < 50; f++)
             {
-                childAdapter.UpdateMovementPreview(1.0);
                 evilPlatAdapter.UpdateMovementPreview(1.0);
                 evilChildAdapter.UpdateMovementPreview(1.0);
                 ringAdapter.UpdateMovementPreview(1.0);
 
                 for (int q = 0; q < 4; q++)
                 {
-                    _ = childAdapter.LocalWorld(renderer);
                     _ = evilPlatAdapter.LocalWorld(renderer);
                     _ = evilChildAdapter.LocalWorld(renderer);
                     _ = ringAdapter.LocalWorld(renderer);
@@ -848,7 +853,7 @@ public class MovementPreviewTransformCacheTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 }

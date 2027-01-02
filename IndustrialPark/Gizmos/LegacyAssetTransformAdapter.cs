@@ -132,9 +132,6 @@ public sealed class LegacyAssetTransformAdapter : IAssetTransformAdapter
 
     public BoundingBox GetFallbackBoundingBox()
     {
-        if (asset is IVolumeAsset volume)
-            return volume.GetBoundingBox();
-
         var pos = Position;
         return new BoundingBox(pos - new Vector3(0.5f), pos + new Vector3(0.5f));
     }

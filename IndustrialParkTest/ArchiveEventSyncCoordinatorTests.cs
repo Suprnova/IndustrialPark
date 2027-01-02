@@ -1505,12 +1505,12 @@ public class ArchiveEventSyncCoordinatorTests
             evilVisible.IsInvisible = false;
 
             // Legacy-backed hosts (hidden and visible)
-            var legacyHiddenAsset = new AssetSIMP("SIMP_HIDDEN", Vector3.Zero, AssetTemplate.Simple_Object);
+            var legacyHiddenAsset = new DynaEnemyIN2Rat("SIMP_HIDDEN", Vector3.Zero);
             archive.AddNewAsset(legacyHiddenAsset, layer);
             AssetHost legacyHidden = archive.GetHost(legacyHiddenAsset.assetID);
             legacyHidden.IsInvisible = true;
 
-            var legacyVisibleAsset = new AssetSIMP("SIMP_VISIBLE", Vector3.Zero, AssetTemplate.Simple_Object);
+            var legacyVisibleAsset = new DynaEnemyIN2Rat("SIMP_VISIBLE", Vector3.Zero);
             archive.AddNewAsset(legacyVisibleAsset, layer);
             AssetHost legacyVisible = archive.GetHost(legacyVisibleAsset.assetID);
             legacyVisible.IsInvisible = false;

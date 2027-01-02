@@ -125,8 +125,8 @@ public class EditorUiStateSyncTests
     [Fact]
     public void HideSelectedHosts_UnhidePassesHiddenSubsetToSetSelectedHosts_AndClosePrunesCache()
     {
-        var assetA = new AssetSIMP("simp_a", Vector3.Zero, AssetTemplate.Null);
-        var assetB = new AssetSIMP("simp_b", new Vector3(1, 0, 0), AssetTemplate.Null);
+        var assetA = new DynaEnemyIN2Rat("simp_a", Vector3.Zero);
+        var assetB = new DynaEnemyIN2Rat("simp_b", new Vector3(1, 0, 0));
         var hostA = AssetHost.FromLegacy(assetA, Platform.GameCube);
         var hostB = AssetHost.FromLegacy(assetB, Platform.GameCube);
 
@@ -464,11 +464,11 @@ public class EditorUiStateSyncTests
     [Fact]
     public void SetSelectedAssets_ResolvesOwnedHostsPerEditor_HandlesCollidingIdsAndClearIfEmpty()
     {
-        var assetA = new AssetSIMP("sel_legacy_a", Vector3.Zero, AssetTemplate.Null);
-        var assetB = new AssetSIMP("sel_legacy_b", Vector3.Zero, AssetTemplate.Null);
-        var collidingAssetA = new AssetSIMP("sel_legacy_shared", Vector3.Zero, AssetTemplate.Null);
-        var collidingAssetB = new AssetSIMP("sel_legacy_shared", Vector3.Zero, AssetTemplate.Null);
-        var foreignAsset = new AssetSIMP("sel_legacy_foreign", Vector3.Zero, AssetTemplate.Null);
+        var assetA = new DynaEnemyIN2Rat("sel_legacy_a", Vector3.Zero);
+        var assetB = new DynaEnemyIN2Rat("sel_legacy_b", Vector3.Zero);
+        var collidingAssetA = new DynaEnemyIN2Rat("sel_legacy_shared", Vector3.Zero);
+        var collidingAssetB = new DynaEnemyIN2Rat("sel_legacy_shared", Vector3.Zero);
+        var foreignAsset = new DynaEnemyIN2Rat("sel_legacy_foreign", Vector3.Zero);
 
         Assert.Equal(collidingAssetA.assetID, collidingAssetB.assetID);
         Assert.NotSame(collidingAssetA, collidingAssetB);

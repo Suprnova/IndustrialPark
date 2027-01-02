@@ -128,14 +128,6 @@ public sealed class AssetRendererModelIndexTests
         return plat;
     }
 
-    private static AssetSIMP CreateLegacySimpleObject(string name, uint modelId)
-    {
-        var simp = new AssetSIMP(name, Vector3.Zero, AssetTemplate.Simple_Object);
-        simp.SetGame(GameVersion.BFBB);
-        simp.Model = modelId;
-        return simp;
-    }
-
     [Fact]
     public void AddModelAdapter_DefaultIndex_MatchesBaselineReferenceScanAcrossEvilHopAndLegacyHosts()
     {
@@ -151,8 +143,7 @@ public sealed class AssetRendererModelIndexTests
             AssetHost.FromEvilHop(CreateEvilHopSimpleObject("IDX_EVIL_SIMP_A2", modelA), GameVersion.BFBB, Platform.GameCube),
             AssetHost.FromEvilHop(CreateEvilHopPlatform("IDX_EVIL_PLAT_A1", modelA), GameVersion.BFBB, Platform.GameCube),
             AssetHost.FromEvilHop(CreateEvilHopPlatform("IDX_EVIL_PLAT_B1", modelB), GameVersion.BFBB, Platform.GameCube),
-            AssetHost.FromLegacy(CreateLegacySimpleObject("IDX_LEG_SIMP_A1", modelA), Platform.GameCube),
-            AssetHost.FromLegacy(CreateLegacySimpleObject("IDX_LEG_SIMP_B1", modelB), Platform.GameCube),
+            AssetHost.FromEvilHop(CreateEvilHopSimpleObject("IDX_EVIL_SIMP_B1", modelB), GameVersion.BFBB, Platform.GameCube),
             AssetHost.FromEvilHop(CreateEvilHopSimpleObject("IDX_EVIL_SIMP_NONE", 0u), GameVersion.BFBB, Platform.GameCube)
         };
 
@@ -336,24 +327,24 @@ public sealed class AssetRendererModelIndexTests
 
         var evilSimp = CreateEvilHopSimpleObject("MUTATE_EVIL_SIMP", modelOld);
         var evilHost = AssetHost.FromEvilHop(evilSimp, GameVersion.BFBB, Platform.GameCube);
-        var legacySimp = CreateLegacySimpleObject("MUTATE_LEGACY_SIMP", modelOld);
-        var legacyHost = AssetHost.FromLegacy(legacySimp, Platform.GameCube);
+        var evilPlat = CreateEvilHopPlatform("MUTATE_EVIL_PLAT", modelOld);
+        var platHost = AssetHost.FromEvilHop(evilPlat, GameVersion.BFBB, Platform.GameCube);
 
         archive.AddNewAssetHost(evilHost, 0);
-        archive.AddNewAssetHost(legacyHost, 0);
+        archive.AddNewAssetHost(platHost, 0);
         renderContext.RecalculatedAdapters.Clear();
 
         // Both hosts start indexed under modelOld.
         renderer.AddModelAdapter(new StubModelResourceAdapter(modelOld));
         Assert.Equal(
-            new[] { evilHost.AssetID, legacyHost.AssetID }.Order().ToArray(),
+            new[] { evilHost.AssetID, platHost.AssetID }.Order().ToArray(),
             renderContext.RecalculatedAdapters.Select(static a => a.AssetID).Order().ToArray());
 
-        // Mutate ModelId on both hosts and fire their respective property-changed notifications.
+        // Mutate ModelId on both hosts and fire their property-changed notifications.
         evilSimp.Physical.ModelId = new AssetId(modelNew);
         evilHost.NotifyAssetChanged();
-        legacySimp.Model = modelNew;
-        legacySimp.InvokePropertyChanged(false);
+        evilPlat.Physical.ModelId = new AssetId(modelNew);
+        platHost.NotifyAssetChanged();
         renderContext.RecalculatedAdapters.Clear();
 
         // modelOld must no longer refresh either host.
@@ -363,7 +354,7 @@ public sealed class AssetRendererModelIndexTests
         // modelNew must refresh both hosts.
         renderer.AddModelAdapter(new StubModelResourceAdapter(modelNew));
         Assert.Equal(
-            new[] { evilHost.AssetID, legacyHost.AssetID }.Order().ToArray(),
+            new[] { evilHost.AssetID, platHost.AssetID }.Order().ToArray(),
             renderContext.RecalculatedAdapters.Select(static a => a.AssetID).Order().ToArray());
     }
 

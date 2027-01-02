@@ -67,7 +67,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
     public override bool IsSelected => host.IsSelected;
     public override bool IsUIAsset => host.AssetType is AssetType.UI or AssetType.UIFont;
 
-    public Vector3 UvAnimOffset => EntityRenderAdapter.MovementPreview ? uvTransSpeed * (float)localFrameCounter / 60f : Vector3.Zero;
+    public Vector3 UvAnimOffset => EntityRenderAdapterHelpers.MovementPreview ? uvTransSpeed * (float)localFrameCounter / 60f : Vector3.Zero;
 
     protected virtual uint ModelAssetId => entity.Physical.ModelId.Value;
     protected Vector3 PositionVector => new(entity.Position.X, entity.Position.Y, entity.Position.Z);
@@ -114,7 +114,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
     protected BoundingBox GetPickingBoundingBox(in Matrix pickWorld)
     {
-        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+        if (!EntityRenderAdapterHelpers.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
             return boundingBox;
 
         return BoundingBoxMath.TransformBoundingBox(in localBoundingBox, in pickWorld);
@@ -122,7 +122,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
     public override BoundingBox GetPickingBoundingBox(SharpRenderer renderer)
     {
-        if (!EntityRenderAdapter.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
+        if (!EntityRenderAdapterHelpers.MovementPreview || !PickingMath.IsValidBoundingBox(in localBoundingBox))
             return boundingBox;
 
         Matrix pickWorld = LocalWorld(renderer);
@@ -135,7 +135,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
             host.IsSelected,
             host.IsInvisible,
             IsAssetHidden(renderer, host),
-            EntityRenderAdapter.MovementPreview,
+            EntityRenderAdapterHelpers.MovementPreview,
             ResolveRenderModelId(renderer),
             ref boundingBox);
 
@@ -183,7 +183,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         if (!ShouldDraw(renderer))
             return null;
 
-        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        Matrix pickWorld = EntityRenderAdapterHelpers.MovementPreview ? LocalWorld(renderer) : world;
         BoundingBox pickBox = GetPickingBoundingBox(in pickWorld);
         return EntityRenderAdapterHelpers.RaycastModelOrCube(
             renderer,
@@ -202,7 +202,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
         if (!ShouldDraw(renderer))
             return null;
 
-        Matrix pickWorld = EntityRenderAdapter.MovementPreview ? LocalWorld(renderer) : world;
+        Matrix pickWorld = EntityRenderAdapterHelpers.MovementPreview ? LocalWorld(renderer) : world;
         return EntityRenderAdapterHelpers.RaycastModelOrCubeAfterBoxCheck(
             renderer,
             ray,
@@ -314,7 +314,7 @@ public class EvilHopEntityRenderAdapter : AssetRenderAdapterBase, IAssetPickAdap
 
     protected internal virtual Matrix LocalWorld(SharpRenderer renderer, HashSet<uint> visited)
     {
-        if (!EntityRenderAdapter.MovementPreview)
+        if (!EntityRenderAdapterHelpers.MovementPreview)
             return world;
 
         PreparePreviewState();

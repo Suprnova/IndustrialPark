@@ -15,34 +15,16 @@ public static partial class EntityRenderAdapterHelpers
         if (context == null || driverId == 0)
             return false;
 
-        if (context.TryGetHost(driverId, out AssetHost host) && host != null)
-        {
-            if (host.IsEvilHopBacked && host.EvilHopAsset is EvilHop.Assets.EntityAsset evilEntity)
-            {
-                driver = new DriverEntityReference(
-                    host.AssetID,
-                    new Vector3(evilEntity.Position.X, evilEntity.Position.Y, evilEntity.Position.Z),
-                    evilHopHost: host,
-                    evilHopEntity: evilEntity);
-                return true;
-            }
-
-            if (!host.IsEvilHopBacked && host.LegacyAsset is IndustrialPark.Assets.EntityAsset legacyFromHost)
-            {
-                driver = new DriverEntityReference(
-                    legacyFromHost.assetID,
-                    legacyFromHost.PositionVector,
-                    legacyEntity: legacyFromHost);
-                return true;
-            }
-        }
-
-        if (context.TryGetAsset<IndustrialPark.Assets.EntityAsset>(driverId, out var legacyEntity) && legacyEntity != null)
+        if (context.TryGetHost(driverId, out AssetHost host) &&
+            host != null &&
+            host.IsEvilHopBacked &&
+            host.EvilHopAsset is EvilHop.Assets.EntityAsset evilEntity)
         {
             driver = new DriverEntityReference(
-                legacyEntity.assetID,
-                legacyEntity.PositionVector,
-                legacyEntity: legacyEntity);
+                host.AssetID,
+                new Vector3(evilEntity.Position.X, evilEntity.Position.Y, evilEntity.Position.Z),
+                evilHopHost: host,
+                evilHopEntity: evilEntity);
             return true;
         }
 

@@ -112,8 +112,8 @@ public sealed class AssetHostDisplayMetadataTests
     {
         var coordinator = new SettingsAndProjectCoordinator();
 
-        var legacyHidden = new AssetSIMP("HIDDEN_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { isInvisible = true };
-        var legacyVisible = new AssetSIMP("VISIBLE_LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { isInvisible = false };
+        var legacyHidden = new DynaEnemyIN2Rat("HIDDEN_LEGACY_SIMP", Vector3.Zero) { isInvisible = true };
+        var legacyVisible = new DynaEnemyIN2Rat("VISIBLE_LEGACY_SIMP", Vector3.Zero) { isInvisible = false };
         var legacyHiddenHost = AssetHost.FromLegacy(legacyHidden, Platform.GameCube);
         var legacyVisibleHost = AssetHost.FromLegacy(legacyVisible, Platform.GameCube);
 
@@ -139,7 +139,7 @@ public sealed class AssetHostDisplayMetadataTests
         };
         hostSession.HostList.AddRange([legacyHiddenHost, legacyVisibleHost, evilHiddenHost, evilVisibleHost]);
 
-        var legacyOnlyHidden = new AssetSIMP("LEGACY_ONLY_HIDDEN_SIMP", Vector3.Zero, AssetTemplate.Simple_Object) { isInvisible = true };
+        var legacyOnlyHidden = new DynaEnemyIN2Rat("LEGACY_ONLY_HIDDEN_SIMP", Vector3.Zero) { isInvisible = true };
         var legacyOnlySession = new LegacyBackedHostSession
         {
             CurrentFilePath = "/levels/legacy_only.hip",
@@ -289,7 +289,7 @@ public sealed class AssetHostDisplayMetadataTests
             AssetHost.FromEvilHop(vilp, GameVersion.BFBB, Platform.GameCube), FormatId));
 
         // Legacy host preserves exact AssetInfo, null host returns empty string.
-        var legacyFog = new AssetSIMP("LEGACY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyFog = new DynaEnemyIN2Rat("LEGACY_SIMP", Vector3.Zero);
         Assert.Equal(legacyFog.AssetInfo, AssetHostDisplayMetadata.FormatInfo(
             AssetHost.FromLegacy(legacyFog, Platform.GameCube), FormatId));
         Assert.Equal(string.Empty, AssetHostDisplayMetadata.FormatInfo(null, FormatId));
@@ -298,7 +298,7 @@ public sealed class AssetHostDisplayMetadataTests
     [Fact]
     public void FormatLinkCount_HandlesLegacyEvilHopAndNullHosts()
     {
-        var legacyBase = new AssetSIMP("SIMP_WITH_LINKS", Vector3.Zero, AssetTemplate.Simple_Object)
+        var legacyBase = new DynaEnemyIN2Rat("SIMP_WITH_LINKS", Vector3.Zero)
         {
             Links = [new LegacyLink(GameVersion.BFBB), new LegacyLink(GameVersion.BFBB)]
         };

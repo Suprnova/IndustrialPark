@@ -1,4 +1,5 @@
 using IndustrialPark;
+using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using RenderWareFile;
 using SharpDX;
@@ -162,20 +163,18 @@ public class SharpDxFixesTests
             Assert.Null(renderer.GetModelAdapter(model.AssetID));
     }
 
-    private sealed class DummyEntityAsset : EntityAsset
+    private static AssetHost CreateEntityHost(string name, uint modelId, bool isInvisible = false)
     {
-        public DummyEntityAsset(string name, uint modelId)
-            : base(name, AssetType.SimpleObject, BaseAssetType.Static, Vector3.Zero)
-        {
-            Model = modelId;
-        }
+        var host = WaveCTestFixtures.CreateSimpleObjectHost(name, modelId: modelId);
+        host.IsInvisible = isInvisible;
+        return host;
     }
 
     [Fact]
     public void TryResolveExportableModel_ReportsSkippedAssetNameWhenModelIsMissing()
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
-        var entity = new DummyEntityAsset("MISSING_MODEL_OBJ", 0x12345678);
+        var entity = CreateEntityHost("MISSING_MODEL_OBJ", 0x12345678);
 
         bool resolved = renderer.TryResolveExportableModel(entity, out var modl, out _, out _, out var skippedAssetName);
 
@@ -191,14 +190,14 @@ public class SharpDxFixesTests
 
         var emptyMinf = WaveATestFixtures.CreateMinfAdapter("EMPTY_MINF", id: 0x1000u);
         renderer.AddModelAdapter(emptyMinf);
-        var entityWithEmptyMinf = new DummyEntityAsset("OBJ_EMPTY_MINF", emptyMinf.AssetID);
+        var entityWithEmptyMinf = CreateEntityHost("OBJ_EMPTY_MINF", emptyMinf.AssetID);
 
         Assert.False(renderer.TryResolveExportableModel(entityWithEmptyMinf, out _, out _, out _, out var skippedEmpty));
         Assert.Equal("OBJ_EMPTY_MINF", skippedEmpty);
 
         var danglingMinf = WaveATestFixtures.CreateMinfAdapter("DANGLING_MINF", id: 0x1001u, referencedModelIds: [0x9999u]);
         renderer.AddModelAdapter(danglingMinf);
-        var entityWithDanglingMinf = new DummyEntityAsset("OBJ_DANGLING_MINF", danglingMinf.AssetID);
+        var entityWithDanglingMinf = CreateEntityHost("OBJ_DANGLING_MINF", danglingMinf.AssetID);
 
         Assert.False(renderer.TryResolveExportableModel(entityWithDanglingMinf, out _, out _, out _, out var skippedDangling));
         Assert.Equal("OBJ_DANGLING_MINF", skippedDangling);
@@ -208,7 +207,7 @@ public class SharpDxFixesTests
     public void TryResolveExportableModel_DoesNotReportInvisibleEntityAsSkipped()
     {
         var renderer = new AssetRenderer { PauseMatrixRecalculation = true };
-        var entity = new DummyEntityAsset("INVISIBLE_OBJ", 0x12345678) { isInvisible = true };
+        var entity = CreateEntityHost("INVISIBLE_OBJ", 0x12345678, isInvisible: true);
 
         bool resolved = renderer.TryResolveExportableModel(entity, out var modl, out _, out _, out var skippedAssetName);
 
@@ -224,7 +223,7 @@ public class SharpDxFixesTests
         var modl = new AssetMODL("TEST_MODL", Array.Empty<byte>()) { assetID = 0x2000 };
         renderer.AddToRenderingDictionary(modl);
 
-        var directEntity = new DummyEntityAsset("DIRECT_OBJ", modl.assetID);
+        var directEntity = CreateEntityHost("DIRECT_OBJ", modl.assetID);
         Assert.True(renderer.TryResolveExportableModel(directEntity, out var directModl, out var directName, out _, out var directSkipped));
         Assert.Same(modl, directModl);
         Assert.Equal("DIRECT_OBJ", directName);
@@ -233,7 +232,7 @@ public class SharpDxFixesTests
         var minf = WaveATestFixtures.CreateMinfAdapter("VALID_MINF", id: 0x2001u, referencedModelIds: [modl.assetID]);
         renderer.AddModelAdapter(minf);
 
-        var minfEntity = new DummyEntityAsset("MINF_OBJ", minf.AssetID);
+        var minfEntity = CreateEntityHost("MINF_OBJ", minf.AssetID);
         Assert.True(renderer.TryResolveExportableModel(minfEntity, out var minfModl, out var minfName, out _, out var minfSkipped));
         Assert.Same(modl, minfModl);
         Assert.Equal("MINF_OBJ", minfName);

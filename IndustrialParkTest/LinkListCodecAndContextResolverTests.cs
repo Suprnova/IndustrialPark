@@ -399,7 +399,7 @@ public sealed class LinkListCodecAndContextResolverTests
         Assert.Equal(new LinkEditContext(GameVersion.BFBB, LinkType.Normal, 0x50000005u, IsBigEndian: false), directEvilBase);
 
         // Direct legacy assets (without AssetHost)
-        var legacySimp = new AssetSIMP("LEGACY_SIMP", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { assetID = 0x50000007u };
+        var legacySimp = new DynaEnemyIN2Rat("LEGACY_SIMP", SharpDX.Vector3.Zero) { assetID = 0x50000007u };
         legacySimp.SetGame(GameVersion.Incredibles);
         LinkEditContext directLegacyBase = LinkEditContextResolver.ResolveLinkContext(
             new StubTypeDescriptorContext(legacySimp, new NamedPropertyDescriptor(nameof(IndustrialPark.Assets.BaseAsset.Links))),

@@ -185,8 +185,8 @@ public class ModelEditorLifecycleGuardTests
         RunOnSta(() =>
         {
             var ct = TestContext.Current.CancellationToken;
-            var initialAsset = new AssetSIMP("gen_test_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
-            var replacementAsset = new AssetSIMP("gen_test_simp", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+            var initialAsset = new DynaEnemyIN2Rat("gen_test_simp", SharpDX.Vector3.Zero);
+            var replacementAsset = new DynaEnemyIN2Rat("gen_test_simp", SharpDX.Vector3.Zero);
 
             using var archiveEditor = CreateArchiveEditor(Platform.GameCube, GameVersion.BFBB);
             using var editor = new GenerationTestEditor(initialAsset, archiveEditor);
@@ -216,7 +216,7 @@ public class ModelEditorLifecycleGuardTests
                         return;
 
                     staleCallbackApplied = true;
-                    ((AssetSIMP)editor.GetAsset()).PositionX = value.Length;
+                    ((DynaEnemyIN2Rat)editor.GetAsset()).PositionX = value.Length;
                 });
 
             Assert.True(started.Wait(TimeSpan.FromSeconds(5), ct));

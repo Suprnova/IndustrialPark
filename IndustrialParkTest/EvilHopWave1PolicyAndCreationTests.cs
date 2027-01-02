@@ -396,7 +396,7 @@ public sealed class EvilHopWave1PolicyAndCreationTests : IDisposable
         Assert.Null(triggerHost.LegacyAsset);
 
         // Passing legacy-wrapped opted-in assets directly to Archive.AddMultipleAssetHosts also upgrades them to EvilHop.
-        var legacySimp = new AssetSIMP("UPGRADED_LEGACY_SIMP", new SharpDX.Vector3(12f, 0f, 0f), AssetTemplate.Simple_Object);
+        var legacySimp = WaveCTestFixtures.CreateSimpleObjectRaw("UPGRADED_LEGACY_SIMP", new SharpDX.Vector3(12f, 0f, 0f));
         legacySimp.SetGame(GameVersion.BFBB);
         var upgradedHosts = archive.AddMultipleAssetHosts([AssetHost.FromLegacy(legacySimp, Platform.GameCube)], layer, overwrite: false);
         AssetHost upgraded = Assert.Single(upgradedHosts);

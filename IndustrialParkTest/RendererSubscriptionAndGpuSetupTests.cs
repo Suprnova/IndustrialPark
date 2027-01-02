@@ -291,8 +291,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
         {
             renderer.RegisterSubscriptions(archive);
 
-            var cam = Uninitialized<AssetSIMP>(sharedId);
-            var host = AssetHost.FromLegacy(cam, Platform.GameCube);
+            var host = WaveCTestFixtures.CreateSimpleObjectHost("REFCOUNT_SIMP", id: sharedId);
             archive.AddNewAssetHost(host, 0);
 
             Assert.Equal(1, renderer.GetActiveSubscriptionCount(sharedId));
@@ -330,8 +329,8 @@ public sealed class RendererSubscriptionAndGpuSetupTests
             renderer.RegisterSubscriptions(archive1);
             renderer.RegisterSubscriptions(archive2);
 
-            var host1 = AssetHost.FromLegacy(Uninitialized<AssetSIMP>(sharedId), Platform.GameCube);
-            var host2 = AssetHost.FromLegacy(Uninitialized<AssetSIMP>(sharedId), Platform.GameCube);
+            var host1 = WaveCTestFixtures.CreateSimpleObjectHost("SHARED_SIMP_1", id: sharedId);
+            var host2 = WaveCTestFixtures.CreateSimpleObjectHost("SHARED_SIMP_2", id: sharedId);
             archive1.AddNewAssetHost(host1, 0);
             archive2.AddNewAssetHost(host2, 0);
 
@@ -620,7 +619,7 @@ public sealed class RendererSubscriptionAndGpuSetupTests
             PauseMatrixRecalculation = true
         };
 
-        var asset = Uninitialized<AssetSIMP>(0xEE000001u);
+        var asset = new AssetGeneric("FALLBACK_SETUP", AssetType.RawImage, []) { assetID = 0xEE000001u };
         renderer.SetupAssetById(asset);
 
         Assert.Equal(1, factory.FallbackSetupCalls);

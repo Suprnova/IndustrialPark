@@ -112,7 +112,7 @@ public class RendererAndGizmoBoundaryTests
     {
         var renderContext = new FakeRenderContext();
         var session = new FakeArchiveSession();
-        var trigger = new AssetSIMP("gizmo_boundary_simp", Vector3.Zero, AssetTemplate.Simple_Object);
+        var trigger = new DynaEnemyIN2Rat("gizmo_boundary_simp", Vector3.Zero);
         var triggerHost = AssetHost.FromLegacy(trigger, session.Platform, trigger.alignment);
         session.SelectedHostList.Add(triggerHost);
         session.RegisterAssetId(trigger.assetID);
@@ -197,14 +197,14 @@ public class RendererAndGizmoBoundaryTests
         var renderContext = new FakeRenderContext();
         var assetRenderer = new AssetRenderer(renderContext);
 
-        var trigger = new AssetSIMP("renderer_boundary_simp", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object);
-        assetRenderer.AddAssetToRenderable(trigger);
+        var triggerHost = WaveCTestFixtures.CreateSimpleObjectHost("renderer_boundary_simp", new Vector3(1f, 2f, 3f));
+        assetRenderer.AddHostToRenderable(triggerHost);
 
-        Assert.Contains(renderContext.CalculatedTransformAdapters, a => ReferenceEquals(a.TargetAsset, trigger));
-        Assert.Contains(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, trigger));
+        Assert.Contains(renderContext.CalculatedTransformAdapters, a => ReferenceEquals(a.TargetAsset, triggerHost));
+        Assert.Contains(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, triggerHost));
 
-        assetRenderer.RemoveAssetFromRenderable(trigger);
-        Assert.DoesNotContain(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, trigger));
+        assetRenderer.RemoveHostFromRenderable(triggerHost);
+        Assert.DoesNotContain(assetRenderer.GetRenderAdaptersSnapshot(), a => ReferenceEquals(a.TargetAsset, triggerHost));
 
         var fogHost = WaveCTestFixtures.CreateFogHost("boundary_fog");
         var fogState = EvilHopFogSceneDescriptor.CreateState(fogHost.AssetID, (EvilHop.Assets.FogAsset)fogHost.EvilHopAsset);

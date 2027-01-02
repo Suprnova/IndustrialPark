@@ -4,7 +4,6 @@ using SharpDX;
 using System;
 using System.Globalization;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
-using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
 
 namespace IndustrialPark.Archives;
 
@@ -50,12 +49,6 @@ public static class ArchiveModelBakeService
                 }
             }
             return false;
-        }
-
-        if (assetHost.LegacyAsset is LegacyEntityAsset legacyPlaceable && isUnproportional && bakeEntityUnproportionalScales)
-        {
-            modelAssetId = legacyPlaceable.Model;
-            return true;
         }
 
         return false;

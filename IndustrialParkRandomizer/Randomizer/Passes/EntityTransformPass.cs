@@ -10,7 +10,6 @@ using static IndustrialPark.Randomizer.RandomizerEvilHopHelpers;
 using static IndustrialPark.Randomizer.RandomizerHelper;
 using EvilAsset = EvilHop.Assets.Asset;
 using EvilEntityAsset = EvilHop.Assets.EntityAsset;
-using LegacyEntityAsset = IndustrialPark.Assets.EntityAsset;
 
 namespace IndustrialPark.Randomizer
 {
@@ -171,28 +170,6 @@ namespace IndustrialPark.Randomizer
 
                     committed.Add(host);
                 }
-                else if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
-                {
-                    bool isSkydome = false;
-                    foreach (var l in legacyEntity.Links)
-                    {
-                        if (l.EventSendBFBB == BFBBEvent.SetSkyDome && l.TargetAsset.Equals(legacyEntity.assetID))
-                        {
-                            isSkydome = true;
-                            break;
-                        }
-                    }
-
-                    if (isSkydome)
-                        continue;
-
-                    float scale = NextRandomFloat(context.Random, settings.scaleMin, settings.scaleMax);
-                    legacyEntity.ScaleX *= scale;
-                    legacyEntity.ScaleY *= scale;
-                    legacyEntity.ScaleZ *= scale;
-
-                    committed.Add(host);
-                }
             }
 
             context.CommitAssetHosts(committed);
@@ -319,14 +296,6 @@ namespace IndustrialPark.Randomizer
                             AddDrivenHost(drivenByPlatform, link.DestinationAssetId.Value, existing);
                     }
                 }
-                else if (existing.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity) && legacyEntity.Links != null)
-                {
-                    foreach (var link in legacyEntity.Links)
-                    {
-                        if (link.EventSendTSSM == TSSMEvent.Drivenby)
-                            AddDrivenHost(drivenByPlatform, link.TargetAsset, existing);
-                    }
-                }
             }
 
             return drivenByPlatform;
@@ -362,13 +331,6 @@ namespace IndustrialPark.Randomizer
                 if (host.IsEvilHopBacked && host.TryGetEvilHopAsset(out EvilEntityAsset evilEntity))
                 {
                     evilEntity.Position += delta;
-                    committedDriven.Add(host);
-                }
-                else if (host.TryGetLegacyAsset(out LegacyEntityAsset legacyEntity))
-                {
-                    legacyEntity.PositionX += delta.X;
-                    legacyEntity.PositionY += delta.Y;
-                    legacyEntity.PositionZ += delta.Z;
                     committedDriven.Add(host);
                 }
             }

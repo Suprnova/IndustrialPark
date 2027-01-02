@@ -177,7 +177,7 @@ public class AssetReferenceDisplayTests
     {
         RunOnSta(() =>
         {
-            var asset = new AssetSIMP("simple", new SharpDX.Vector3(), AssetTemplate.Null);
+            var asset = new DynaEnemyIN2Rat("simple", new SharpDX.Vector3());
             using var form = new TestForm();
             using var grid = new AssetReferencePropertyGrid { Dock = DockStyle.Fill, PropertySort = PropertySort.NoSort };
             form.Controls.Add(grid);
@@ -187,21 +187,21 @@ public class AssetReferenceDisplayTests
             GridItem root = grid.SelectedGridItem;
             while (root.Parent != null)
                 root = root.Parent;
-            grid.SelectedGridItem = root.GridItems.Cast<GridItem>().Single(item => item.Label == nameof(EntityAsset.Model));
+            grid.SelectedGridItem = root.GridItems.Cast<GridItem>().Single(item => item.Label == nameof(DynaEnemy.Model));
             grid.Refresh();
 
             Color expected = trigger ? grid.ViewBackColor : Color.Red;
-            Assert.Equal(expected.ToArgb(), ValueBackground(grid, nameof(EntityAsset.Model)).ToArgb());
+            Assert.Equal(expected.ToArgb(), ValueBackground(grid, nameof(DynaEnemy.Model)).ToArgb());
             var view = grid.Controls.Cast<Control>().Single(control => control.AccessibilityObject.Role == AccessibleRole.Table);
             Assert.Equal(expected, view.Controls.OfType<TextBox>().Single().BackColor);
-            AssertGridToolTip(grid, nameof(EntityAsset.Model), "");
+            AssertGridToolTip(grid, nameof(DynaEnemy.Model), "");
 
             asset.Model = "missing_model";
             grid.Refresh();
             expected = trigger ? grid.ViewBackColor : Color.Yellow;
-            Assert.Equal(expected.ToArgb(), ValueBackground(grid, nameof(EntityAsset.Model)).ToArgb());
+            Assert.Equal(expected.ToArgb(), ValueBackground(grid, nameof(DynaEnemy.Model)).ToArgb());
             Assert.Equal(expected, view.Controls.OfType<TextBox>().Single().BackColor);
-            AssertGridToolTip(grid, nameof(EntityAsset.Model),
+            AssertGridToolTip(grid, nameof(DynaEnemy.Model),
                 trigger ? "" : "Asset not found in open archives.", movePointer: false);
         });
     }

@@ -121,7 +121,7 @@ public class EvilHopEditorVerificationWarningTests
 
         public NestedVerificationPoco Nested { get; set; }
         public List<NestedVerificationPoco> NestedList { get; set; }
-        public AssetSIMP NestedContainer { get; set; }
+        public DynaSceneProperties NestedContainer { get; set; }
 
         public string WriteOnly { set { } }
         public AssetId this[int index] => new((uint)(0xDEAD0000u + index));
@@ -310,7 +310,7 @@ public class EvilHopEditorVerificationWarningTests
     public void AssetPropertyCollectionEditor_Helpers_SupportEvilHopPocosAndAssetIdArrays()
     {
         // ResolveGameVersion handles GenericAssetDataContainer, DynamicTypeDescriptor, EvilHop POCOs, and null
-        var legacy = new AssetSIMP("test_cntr", Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacy = new DynaEnemyIN2Rat("test_cntr", Vector3.Zero);
         legacy.SetGame(GameVersion.Incredibles);
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(legacy));
         Assert.Equal(GameVersion.Incredibles, AssetPropertyCollectionEditor.ResolveGameVersion(DynamicTypeDescriptor.Create(legacy)));
@@ -438,7 +438,7 @@ public class EvilHopEditorVerificationWarningTests
             RequiredLegacyList = [existingId, 0u],
             Nested = new NestedVerificationPoco { ChildRef = new AssetId(missing5), RequiredChildRef = AssetId.None },
             NestedList = [new NestedVerificationPoco { ChildRef = new AssetId(missing6), RequiredChildRef = new AssetId(existingId) }],
-            NestedContainer = new AssetSIMP("NESTED_CNTR", Vector3.Zero, AssetTemplate.Simple_Object) { Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingNestedContainerRef }] },
+            NestedContainer = new DynaSceneProperties("NESTED_CNTR") { Links = [new IndustrialPark.Assets.Link(GameVersion.BFBB) { TargetAsset = missingNestedContainerRef }] },
         };
 
         var results = new List<string>();

@@ -33,11 +33,7 @@ public static class AssetEditorCapabilityResolver
 
     public static bool CanSetupBakeScaleRot(AssetHost host)
     {
-        if (host == null)
-            return false;
-
-        bool isEntity = host.LegacyAsset is EntityAsset || host.EvilHopAsset is EvilEntityAsset;
-        if (!isEntity)
+        if (host?.EvilHopAsset is not EvilEntityAsset)
             return false;
 
         return host.AssetType is not (

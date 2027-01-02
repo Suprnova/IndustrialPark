@@ -1677,10 +1677,10 @@ public class EvilHopRenderAndSceneAdapterTests
         Assert.True(adapter.SpecialBlendMode(sharpRenderer));
 
         // ResetMovementPreview refreshes templateProxy for Villain MovePointId and SurfaceId UV preview.
-        bool previousMovementPreview = EntityRenderAdapter.MovementPreview;
+        bool previousMovementPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             adapter.UpdateMovementPreview(61.0); // localFrameCounter: -1 + 61 = 60
             Assert.Equal(new Vector3(1f, 0f, 0f), adapter.UvAnimOffset);
 
@@ -1699,7 +1699,7 @@ public class EvilHopRenderAndSceneAdapterTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousMovementPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousMovementPreview;
         }
     }
 
@@ -1844,7 +1844,7 @@ public class EvilHopRenderAndSceneAdapterTests
         float pitchRadians,
         float rollRadians)
     {
-        bool previousMovementPreview = EntityRenderAdapter.MovementPreview;
+        bool previousMovementPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             var assetRenderer = new AssetRenderer { PauseMatrixRecalculation = true };
@@ -1886,7 +1886,7 @@ public class EvilHopRenderAndSceneAdapterTests
             var ringAdapter = new EvilHopRingDynaRenderAdapter(ringHost, ring, archiveContext);
             ringAdapter.CalculateTransformation(sharpRenderer);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             Matrix drivenWorld = ringAdapter.LocalWorld(sharpRenderer);
 
             Matrix expectedDrivenWorld = expectedOriginRotation
@@ -1898,7 +1898,7 @@ public class EvilHopRenderAndSceneAdapterTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousMovementPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousMovementPreview;
         }
     }
 
@@ -1943,10 +1943,10 @@ public class EvilHopRenderAndSceneAdapterTests
         var adapter = Assert.IsType<EvilHopVillainEntityRenderAdapter>(
             EvilHopEntityRenderAdapter.Create(villainHost, villain, assetRenderer, context));
 
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             adapter.CalculateTransformation(sharpRenderer);
 
             Assert.Equal(rootMvptId, adapter.CachedMovePointId);
@@ -1976,7 +1976,7 @@ public class EvilHopRenderAndSceneAdapterTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
@@ -2020,10 +2020,10 @@ public class EvilHopRenderAndSceneAdapterTests
         var adapter = Assert.IsType<EvilHopVillainEntityRenderAdapter>(
             EvilHopEntityRenderAdapter.Create(villainHost, villain, assetRenderer, context));
 
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             adapter.CalculateTransformation(sharpRenderer);
             adapter.UpdateMovementPreview(1.0); // localFrameCounter == 0
 
@@ -2056,7 +2056,7 @@ public class EvilHopRenderAndSceneAdapterTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
@@ -2090,7 +2090,7 @@ public class EvilHopRenderAndSceneAdapterTests
         var adapter = Assert.IsType<EvilHopVillainEntityRenderAdapter>(
             EvilHopEntityRenderAdapter.Create(villainHost, villain, assetRenderer, context));
 
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             adapter.CalculateTransformation(sharpRenderer);
@@ -2099,7 +2099,7 @@ public class EvilHopRenderAndSceneAdapterTests
             Assert.True(adapter.HasCachedMovePoint);
             int generationBefore = adapter.TransformGeneration;
 
-            EntityRenderAdapter.MovementPreview = false;
+            EntityRenderAdapterHelpers.MovementPreview = false;
             for (int i = 0; i < 3; i++)
             {
                 Matrix nonPreviewWorld = adapter.LocalWorld(sharpRenderer);
@@ -2109,7 +2109,7 @@ public class EvilHopRenderAndSceneAdapterTests
                 Assert.Equal(generationBefore, adapter.TransformGeneration);
             }
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             villain.MovePointId = new AssetId(0);
             Matrix previewClearedWorld = adapter.LocalWorld(sharpRenderer);
             Assert.Equal(adapter.World, previewClearedWorld);
@@ -2118,7 +2118,7 @@ public class EvilHopRenderAndSceneAdapterTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 
@@ -2153,14 +2153,14 @@ public class EvilHopRenderAndSceneAdapterTests
         var adapter = new EvilHopDupcRenderAdapter(dupcHost, dupc, assetRenderer, context);
         var inner = Assert.IsType<EvilHopVillainEntityRenderAdapter>(adapter.InnerAdapter);
 
-        bool previousPreview = EntityRenderAdapter.MovementPreview;
+        bool previousPreview = EntityRenderAdapterHelpers.MovementPreview;
         try
         {
             adapter.CalculateTransformation(sharpRenderer);
             Assert.Equal(mvptId, inner.CachedMovePointId);
             Assert.True(inner.HasCachedMovePoint);
 
-            EntityRenderAdapter.MovementPreview = true;
+            EntityRenderAdapterHelpers.MovementPreview = true;
             adapter.UpdateMovementPreview(1.0); // localFrameCounter == 0 => cos(0)=1, sin(0)=0
             Vector3 previewPos = adapter.LocalWorld(sharpRenderer).TranslationVector;
             Assert.Equal(31f, previewPos.X, precision: 3);
@@ -2176,7 +2176,7 @@ public class EvilHopRenderAndSceneAdapterTests
         }
         finally
         {
-            EntityRenderAdapter.MovementPreview = previousPreview;
+            EntityRenderAdapterHelpers.MovementPreview = previousPreview;
         }
     }
 }

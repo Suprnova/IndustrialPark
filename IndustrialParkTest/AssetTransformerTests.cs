@@ -76,9 +76,9 @@ public class AssetTransformerTests
         var ownerA = new object();
         var ownerB = new object();
 
-        var assetHighA = new AssetSIMP("HIGH_A", new Vector3(1f, 20f, 3f), AssetTemplate.Simple_Object);
-        var assetLowA = new AssetSIMP("LOW_A", new Vector3(1f, 4f, 3f), AssetTemplate.Simple_Object);
-        var assetMidB = new AssetSIMP("MID_B", new Vector3(2f, 10f, 4f), AssetTemplate.Simple_Object);
+        var assetHighA = new DynaEnemyIN2Rat("HIGH_A", new Vector3(1f, 20f, 3f));
+        var assetLowA = new DynaEnemyIN2Rat("LOW_A", new Vector3(1f, 4f, 3f));
+        var assetMidB = new DynaEnemyIN2Rat("MID_B", new Vector3(2f, 10f, 4f));
 
         var owners = new Dictionary<Asset, object>
         {

@@ -42,11 +42,11 @@ public class FlagBitmaskAndDescriptorTests
     [Fact]
     public void FlagBitmask_AssetCreationDoesNotMaterializeFlagDescriptors()
     {
-        var plat = new AssetSIMP("LAZY_SIMP", Vector3.Zero, AssetTemplate.Simple_Object);
+        var plat = new DynaEnemyIN2Rat("LAZY_SIMP", Vector3.Zero);
 
-        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.VisibilityFlags));
-        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.Flag0A));
-        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.SolidityFlags));
+        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.PseudoVisibilityFlags));
+        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.PseudoFlag0A));
+        Assert.Null(FlagBitmaskPropertiesField.GetValue(plat.PseudoSolidityFlags));
         Assert.False(typeof(DynamicTypeDescriptor).IsAssignableFrom(typeof(FlagBitmask)));
     }
 

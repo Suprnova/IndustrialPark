@@ -309,17 +309,17 @@ public class ArchiveComparerCoordinatorTests
         var evilSameSrc = new CameraCurveAsset { Id = new AssetId(0x01000004u), Name = "EVIL_SAME", TransitionTime = 3.0f };
         var evilSameDst = new CameraCurveAsset { Id = new AssetId(0x01000004u), Name = "EVIL_SAME", TransitionTime = 3.0f };
 
-        var legacySrcOnly = new AssetSIMP("LEGACY_SRC_ONLY", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x02000001u, PositionX = 1.0f };
+        var legacySrcOnly = new DynaEnemyIN2Rat("LEGACY_SRC_ONLY", SharpDX.Vector3.Zero) { assetID = 0x02000001u, PositionX = 1.0f };
         legacySrcOnly.SetGame(GameVersion.BFBB);
-        var legacyDstOnly = new AssetSIMP("LEGACY_DST_ONLY", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x02000002u, PositionX = 2.0f };
+        var legacyDstOnly = new DynaEnemyIN2Rat("LEGACY_DST_ONLY", SharpDX.Vector3.Zero) { assetID = 0x02000002u, PositionX = 2.0f };
         legacyDstOnly.SetGame(GameVersion.BFBB);
-        var legacyModSrc = new AssetSIMP("LEGACY_MOD", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x02000003u, PositionX = 1.0f };
+        var legacyModSrc = new DynaEnemyIN2Rat("LEGACY_MOD", SharpDX.Vector3.Zero) { assetID = 0x02000003u, PositionX = 1.0f };
         legacyModSrc.SetGame(GameVersion.BFBB);
-        var legacyModDst = new AssetSIMP("LEGACY_MOD", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x02000003u, PositionX = 4.0f };
+        var legacyModDst = new DynaEnemyIN2Rat("LEGACY_MOD", SharpDX.Vector3.Zero) { assetID = 0x02000003u, PositionX = 4.0f };
         legacyModDst.SetGame(GameVersion.BFBB);
-        var legacySameSrc = new AssetSIMP("LEGACY_SAME", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x02000004u, PositionX = 5.0f };
+        var legacySameSrc = new DynaEnemyIN2Rat("LEGACY_SAME", SharpDX.Vector3.Zero) { assetID = 0x02000004u, PositionX = 5.0f };
         legacySameSrc.SetGame(GameVersion.BFBB);
-        var legacySameDst = new AssetSIMP("LEGACY_SAME", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x02000004u, PositionX = 5.0f };
+        var legacySameDst = new DynaEnemyIN2Rat("LEGACY_SAME", SharpDX.Vector3.Zero) { assetID = 0x02000004u, PositionX = 5.0f };
         legacySameDst.SetGame(GameVersion.BFBB);
 
         source.AddNewAssetHost(AssetHost.FromEvilHop(evilSrcOnly, GameVersion.BFBB, Platform.GameCube), srcLayer);
@@ -341,19 +341,19 @@ public class ArchiveComparerCoordinatorTests
 
         Assert.Contains("Assets present in source but not destination (2)", report);
         Assert.Contains("01000001 [CameraCurve] EVIL_SRC_ONLY", report);
-        Assert.Contains("02000001 [SimpleObject] LEGACY_SRC_ONLY", report);
+        Assert.Contains("02000001 [Dynamic] LEGACY_SRC_ONLY", report);
 
         Assert.Contains("Assets present in destination but not source (2)", report);
         Assert.Contains("01000002 [CameraCurve] EVIL_DST_ONLY", report);
-        Assert.Contains("02000002 [SimpleObject] LEGACY_DST_ONLY", report);
+        Assert.Contains("02000002 [Dynamic] LEGACY_DST_ONLY", report);
 
         Assert.Contains("Assets present in both with modified data (2)", report);
         Assert.Contains("01000003 [CameraCurve] EVIL_MOD", report);
-        Assert.Contains("02000003 [SimpleObject] LEGACY_MOD", report);
+        Assert.Contains("02000003 [Dynamic] LEGACY_MOD", report);
 
         Assert.Contains("Assets present in both with identical data (2)", report);
         Assert.Contains("01000004 [CameraCurve] EVIL_SAME", report);
-        Assert.Contains("02000004 [SimpleObject] LEGACY_SAME", report);
+        Assert.Contains("02000004 [Dynamic] LEGACY_SAME", report);
     }
 
     [Fact]
@@ -494,22 +494,22 @@ public class ArchiveComparerCoordinatorTests
 
         // Source-only (tombstones in delta)
         source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000001u), Name = "EVIL_SRC_ONLY" }, GameVersion.BFBB, Platform.GameCube), 0);
-        var legacySrcOnly = new AssetSIMP("LEGACY_SRC_ONLY", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x62000001u, PositionX = 1.0f };
+        var legacySrcOnly = new DynaEnemyIN2Rat("LEGACY_SRC_ONLY", SharpDX.Vector3.Zero) { assetID = 0x62000001u, PositionX = 1.0f };
         legacySrcOnly.SetGame(GameVersion.BFBB);
         source.AddNewAssetHost(AssetHost.FromLegacy(legacySrcOnly, Platform.GameCube), 0);
 
         // Destination-only
         destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000002u), Name = "EVIL_DST_ONLY" }, GameVersion.BFBB, Platform.GameCube), 0);
-        var legacyDstOnly = new AssetSIMP("LEGACY_DST_ONLY", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x62000002u, PositionX = 2.0f };
+        var legacyDstOnly = new DynaEnemyIN2Rat("LEGACY_DST_ONLY", SharpDX.Vector3.Zero) { assetID = 0x62000002u, PositionX = 2.0f };
         legacyDstOnly.SetGame(GameVersion.BFBB);
         destination.AddNewAssetHost(AssetHost.FromLegacy(legacyDstOnly, Platform.GameCube), 0);
 
         // Modified
         source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000003u), Name = "EVIL_MOD", TransitionTime = 1.0f }, GameVersion.BFBB, Platform.GameCube), 0);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000003u), Name = "EVIL_MOD", TransitionTime = 3.5f }, GameVersion.BFBB, Platform.GameCube), 0);
-        var legacyModSrc = new AssetSIMP("LEGACY_MOD", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x62000003u, PositionX = 1.0f };
+        var legacyModSrc = new DynaEnemyIN2Rat("LEGACY_MOD", SharpDX.Vector3.Zero) { assetID = 0x62000003u, PositionX = 1.0f };
         legacyModSrc.SetGame(GameVersion.BFBB);
-        var legacyModDst = new AssetSIMP("LEGACY_MOD", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x62000003u, PositionX = 4.5f };
+        var legacyModDst = new DynaEnemyIN2Rat("LEGACY_MOD", SharpDX.Vector3.Zero) { assetID = 0x62000003u, PositionX = 4.5f };
         legacyModDst.SetGame(GameVersion.BFBB);
         source.AddNewAssetHost(AssetHost.FromLegacy(legacyModSrc, Platform.GameCube), 0);
         destination.AddNewAssetHost(AssetHost.FromLegacy(legacyModDst, Platform.GameCube), 0);
@@ -517,9 +517,9 @@ public class ArchiveComparerCoordinatorTests
         // Identical (omitted from delta)
         source.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000004u), Name = "EVIL_SAME", TransitionTime = 2.0f }, GameVersion.BFBB, Platform.GameCube), 0);
         destination.AddNewAssetHost(AssetHost.FromEvilHop(new CameraCurveAsset { Id = new AssetId(0x61000004u), Name = "EVIL_SAME", TransitionTime = 2.0f }, GameVersion.BFBB, Platform.GameCube), 0);
-        var legacySameSrc = new AssetSIMP("LEGACY_SAME", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x62000004u, PositionX = 5.0f };
+        var legacySameSrc = new DynaEnemyIN2Rat("LEGACY_SAME", SharpDX.Vector3.Zero) { assetID = 0x62000004u, PositionX = 5.0f };
         legacySameSrc.SetGame(GameVersion.BFBB);
-        var legacySameDst = new AssetSIMP("LEGACY_SAME", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x62000004u, PositionX = 5.0f };
+        var legacySameDst = new DynaEnemyIN2Rat("LEGACY_SAME", SharpDX.Vector3.Zero) { assetID = 0x62000004u, PositionX = 5.0f };
         legacySameDst.SetGame(GameVersion.BFBB);
         source.AddNewAssetHost(AssetHost.FromLegacy(legacySameSrc, Platform.GameCube), 0);
         destination.AddNewAssetHost(AssetHost.FromLegacy(legacySameDst, Platform.GameCube), 0);
@@ -623,7 +623,7 @@ public class ArchiveComparerCoordinatorTests
 
         try
         {
-            var thirdAsset = new AssetSIMP("THIRD_ONLY", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x63000001u, PositionX = 7.0f };
+            var thirdAsset = new DynaEnemyIN2Rat("THIRD_ONLY", SharpDX.Vector3.Zero) { assetID = 0x63000001u, PositionX = 7.0f };
             thirdAsset.SetGame(GameVersion.BFBB);
             third.AddNewAssetHost(AssetHost.FromLegacy(thirdAsset, Platform.GameCube), 0);
 
@@ -682,7 +682,7 @@ public class ArchiveComparerCoordinatorTests
             Assert.True(session.HasCachedComparison);
 
             // 1. Structural mutation (adding an asset) invalidates cache automatically via Archive.Subscriber.
-            var addedAsset = new AssetSIMP("NEW_DST_ASSET", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x64000001u, PositionX = 9.0f };
+            var addedAsset = new DynaEnemyIN2Rat("NEW_DST_ASSET", SharpDX.Vector3.Zero) { assetID = 0x64000001u, PositionX = 9.0f };
             addedAsset.SetGame(GameVersion.BFBB);
             destination.AddNewAssetHost(AssetHost.FromLegacy(addedAsset, Platform.GameCube), 0);
 
@@ -816,7 +816,7 @@ public class ArchiveComparerCoordinatorTests
             Assert.Throws<ObjectDisposedException>(() => session.PrepareComparison(source, destination, out _, out _));
 
             // Mutating archives after session disposal must not throw.
-            var afterDisposeAsset = new AssetSIMP("AFTER_DISPOSE", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x65000001u, PositionX = 1.0f };
+            var afterDisposeAsset = new DynaEnemyIN2Rat("AFTER_DISPOSE", SharpDX.Vector3.Zero) { assetID = 0x65000001u, PositionX = 1.0f };
             afterDisposeAsset.SetGame(GameVersion.BFBB);
             source.AddNewAssetHost(AssetHost.FromLegacy(afterDisposeAsset, Platform.GameCube), 0);
         }
@@ -1004,7 +1004,7 @@ public class ArchiveComparerCoordinatorTests
             Assert.Null(trackedAfter.Destination);
 
             long versionAfterDisposal = session.Version;
-            var survivingMutation = new AssetSIMP("SURVIVING_MUTATION", SharpDX.Vector3.Zero, AssetTemplate.Null) { assetID = 0x66000001u, PositionX = 2.0f };
+            var survivingMutation = new DynaEnemyIN2Rat("SURVIVING_MUTATION", SharpDX.Vector3.Zero) { assetID = 0x66000001u, PositionX = 2.0f };
             survivingMutation.SetGame(GameVersion.BFBB);
             source.AddNewAssetHost(AssetHost.FromLegacy(survivingMutation, Platform.GameCube), 0);
             source.RemoveAsset(0x66000001u);

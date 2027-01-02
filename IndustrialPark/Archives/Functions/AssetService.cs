@@ -131,7 +131,6 @@ public static class AssetService
             AssetType.Model => new AssetMODL(record),
             AssetType.Texture or AssetType.StreamingTexture => new AssetRWTX(record, reader),
             AssetType.Cutscene => new AssetCSN(record, reader),
-            EvilHopExtensions.AssetTypeTrack or AssetType.SimpleObject => new AssetSIMP(record, reader),
 
             AssetType.Sound or AssetType.StreamingSound => new AssetSound(record),
             _ => new AssetGeneric(record),

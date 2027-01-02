@@ -269,14 +269,6 @@ public class EntityBoundingBoxPerformanceTests
         var evilEntityAdapter = new EvilHopEntityRenderAdapter(
             AssetHost.FromEvilHop(evilSimp, GameVersion.BFBB, Platform.GameCube), evilSimp, assetRenderer);
 
-        // 2. EntityRenderAdapter
-        var legacySimp = new AssetSIMP("LEGACY_SIMP", new Vector3(1f, 2f, 3f), AssetTemplate.Simple_Object)
-        {
-            assetID = 0x92000002u,
-            Model = legacyEntityModelId
-        };
-        var legacyEntityAdapter = new EntityRenderAdapter(legacySimp, assetRenderer);
-
         // 3. EvilHopPlayerEntityRenderAdapter
         var evilPlyr = new PlayerAsset
         {
@@ -315,9 +307,6 @@ public class EntityBoundingBoxPerformanceTests
                 evilSimp.Position = new NumVector3(i, 2f, 3f);
                 evilEntityAdapter.CalculateTransformation(renderer);
 
-                legacySimp.PositionX = i;
-                legacyEntityAdapter.CalculateTransformation(renderer);
-
                 evilPlyr.Position = new NumVector3(i, 3f, 4f);
                 evilPlyrAdapter.CalculateTransformation(renderer);
 
@@ -329,7 +318,6 @@ public class EntityBoundingBoxPerformanceTests
             }
 
             Assert.Equal(1, evilEntityModel.LocalBoundsComputeCount);
-            Assert.Equal(1, legacyEntityModel.LocalBoundsComputeCount);
             Assert.Equal(1, evilPlyrModel.LocalBoundsComputeCount);
             Assert.Equal(1, ringModel.LocalBoundsComputeCount);
             Assert.Equal(1, pickupPrimaryModel.LocalBoundsComputeCount);

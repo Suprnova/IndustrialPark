@@ -105,9 +105,6 @@ public abstract class AssetRenderAdapterBase : IAssetRenderAdapter, IModelDepend
     public static bool IsAssetHidden(SharpRenderer renderer, AssetType assetType) =>
         renderer?.Visibility?.IsHidden(assetType) ?? false;
 
-    public static bool IsAssetHidden(SharpRenderer renderer, EntityAsset entity) =>
-        renderer?.Visibility?.IsHidden(entity) ?? AssetVisibilityState.Default.IsHidden(entity);
-
     public static bool IsAssetHidden(SharpRenderer renderer, AssetHost host) =>
         renderer?.Visibility?.IsHidden(host) ?? AssetVisibilityState.Default.IsHidden(host);
 

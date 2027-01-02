@@ -44,7 +44,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         repository.AssetRemoved += (asset, _) => removedLegacyIds.Add(asset.assetID);
 
         // 1. Add a transitional legacy-backed host: both views stay synchronized.
-        var legacyCounter = new AssetSIMP("SYNC_SIMP_1", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyCounter = new DynaEnemyIN2Rat("SYNC_SIMP_1", SharpDX.Vector3.Zero);
         legacyCounter.SetGame(GameVersion.BFBB);
         var legacyHost = AssetHost.FromLegacy(legacyCounter, Platform.GameCube);
 
@@ -52,8 +52,8 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
 
         Assert.True(repository.Contains(legacyCounter.assetID));
         Assert.True(repository.Contains(legacyCounter));
-        Assert.True(repository.ContainsType(AssetType.SimpleObject));
-        Assert.True(repository.ContainsKind(new AssetKind(AssetType.SimpleObject)));
+        Assert.True(repository.ContainsType(AssetType.Dynamic));
+        Assert.True(repository.ContainsKind(new AssetKind(AssetType.Dynamic, DynamicKind.Unknown3)));
         Assert.Same(legacyHost, repository.GetHost(legacyCounter.assetID));
         Assert.True(repository.TryGetHost(legacyCounter.assetID, out var fetchedLegacyHost));
         Assert.Same(legacyHost, fetchedLegacyHost);
@@ -90,7 +90,7 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
         Assert.Equal([legacyCounter.assetID], removedLegacyIds);
 
         // 4. Add a second legacy asset via Add(Asset) and verify both Hosts and Assets reflect it.
-        var legacyFog = new AssetSIMP("SYNC_SIMP_2", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object);
+        var legacyFog = new DynaEnemyIN2Rat("SYNC_SIMP_2", SharpDX.Vector3.Zero);
         legacyFog.SetGame(GameVersion.BFBB);
         repository.Add(legacyFog);
 
@@ -339,9 +339,9 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
     public void DuplicateAssetHosts_AndRawExport_UseAssetRecordWithoutBuildAHDR(Platform platform)
     {
         // 1. DuplicateAssetHosts preserves data and remaps references via AssetRecord.
-        var counter = new AssetSIMP("DUP_SIMP_1", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { PositionX = 12f };
+        var counter = new DynaEnemyIN2Rat("DUP_SIMP_1", SharpDX.Vector3.Zero) { PositionX = 12f };
         counter.SetGame(GameVersion.BFBB);
-        var fog = new AssetSIMP("DUP_SIMP_2", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object) { PositionY = 42f };
+        var fog = new DynaEnemyIN2Rat("DUP_SIMP_2", SharpDX.Vector3.Zero) { PositionY = 42f };
         fog.SetGame(GameVersion.BFBB);
         fog.Links =
         [
@@ -363,8 +363,8 @@ public sealed class NativeAssetHostRepositoryTests : IDisposable
             updateReferences: true).ToList();
 
         Assert.Equal(2, duplicated.Count);
-        var dupCounter = Assert.IsType<AssetSIMP>(duplicated[0].host.LegacyAsset);
-        var dupFog = Assert.IsType<AssetSIMP>(duplicated[1].host.LegacyAsset);
+        var dupCounter = Assert.IsType<DynaEnemyIN2Rat>(duplicated[0].host.LegacyAsset);
+        var dupFog = Assert.IsType<DynaEnemyIN2Rat>(duplicated[1].host.LegacyAsset);
         Assert.NotEqual(counter.assetID, dupCounter.assetID);
         Assert.Equal(12f, (float)dupCounter.PositionX);
         Assert.Equal(dupCounter.assetID, (uint)dupFog.Links[0].TargetAsset);

@@ -133,7 +133,7 @@ public sealed class GenericAssetDataContainerCachingTests
 
         for (int i = 0; i < dscoCount; i++)
         {
-            var simp = new AssetSIMP($"SIMP_{i:D4}", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
+            var simp = new DynaEnemyIN2Rat($"SIMP_{i:D4}", SharpDX.Vector3.Zero)
             {
                 Model = sharedRefA,
                 Links =
@@ -170,7 +170,7 @@ public sealed class GenericAssetDataContainerCachingTests
 
         for (int i = 0; i < crdtCount; i++)
         {
-            var cntr = new AssetSIMP($"CNTR_{i:D4}", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
+            var cntr = new DynaEnemyIN2Rat($"CNTR_{i:D4}", SharpDX.Vector3.Zero)
             {
                 Links =
                 [
@@ -221,7 +221,7 @@ public sealed class GenericAssetDataContainerCachingTests
         const uint missingId = 0xDEADBEEFu;
 
         // AssetSIMP
-        var simp = new AssetSIMP("SIMP_TEST", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
+        var simp = new DynaEnemyIN2Rat("SIMP_TEST", SharpDX.Vector3.Zero)
         {
             Model = oldId,
             Links =
@@ -278,7 +278,7 @@ public sealed class GenericAssetDataContainerCachingTests
         Assert.True(jsp.HasReference(newId));
 
         // AssetSIMP (nested GenericAssetDataContainer array via Links)
-        var cntr = new AssetSIMP("CNTR_TEST", SharpDX.Vector3.Zero, AssetTemplate.Simple_Object)
+        var cntr = new DynaEnemyIN2Rat("CNTR_TEST", SharpDX.Vector3.Zero)
         {
             Links =
             [

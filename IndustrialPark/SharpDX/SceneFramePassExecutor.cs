@@ -371,7 +371,7 @@ internal sealed class SceneFramePassExecutor
         }
 
         public bool IsDrawingUI => _renderer.isDrawingUI;
-        public bool MovementPreview => EntityRenderAdapter.MovementPreview;
+        public bool MovementPreview => EntityRenderAdapterHelpers.MovementPreview;
         public bool ShowSelectionOutline => _renderer.showSelectionOutline;
         public float CameraFarPlane => _renderer.Camera.FarPlane;
         public Vector3 CameraPosition => _renderer.Camera.Position;

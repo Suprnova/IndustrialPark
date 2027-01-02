@@ -637,8 +637,8 @@ public class SceneStateOwnershipTests
         renderer.RegisterSubscriptions(archiveA);
         renderer.RegisterSubscriptions(archiveB);
 
-        var camA = new AssetSIMP("DUP_SIMP_A", Vector3.Zero, AssetTemplate.Null) { assetID = duplicateCamId };
-        var camB = new AssetSIMP("DUP_SIMP_B", Vector3.One, AssetTemplate.Null) { assetID = duplicateCamId };
+        var camA = new DynaEnemyIN2Rat("DUP_SIMP_A", Vector3.Zero) { assetID = duplicateCamId };
+        var camB = new DynaEnemyIN2Rat("DUP_SIMP_B", Vector3.One) { assetID = duplicateCamId };
         var lodtA = new LODTableAsset { Id = new AssetId(duplicateLodtId), Name = "DUP_LODT_A" };
         lodtA.Entries.Add(new LODTableAsset.Entry { BaseModelId = new AssetId(modelA), NoRenderDistance = 150f });
         var lodtB = new LODTableAsset { Id = new AssetId(duplicateLodtId), Name = "DUP_LODT_B" };

@@ -171,7 +171,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void IdleFrames_InRotationScaleAndPositionLocalModes_ExecuteZeroGetRotationMatrixCalls()
     {
-        var host = AssetHost.FromLegacy(new AssetSIMP("idle_rot_simp", new Vector3(2f, 3f, 4f), AssetTemplate.Null), Platform.GameCube);
+        var host = WaveCTestFixtures.CreateSimpleObjectHost("idle_rot_simp", new Vector3(2f, 3f, 4f));
         var adapter = new CountingFakeTransformAdapter
         {
             Host = host,
@@ -296,7 +296,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void SingleTargetPositionMode_IdleFrames_SkipRotationScaleAndBoxBoundsReads()
     {
-        var host = AssetHost.FromLegacy(new AssetSIMP("single_pos_fast", new Vector3(4f, 5f, 6f), AssetTemplate.Null), Platform.GameCube);
+        var host = WaveCTestFixtures.CreateSimpleObjectHost("single_pos_fast", new Vector3(4f, 5f, 6f));
         var adapter = new CountingFakeTransformAdapter
         {
             Host = host,
@@ -441,7 +441,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void SelectionProjections_ReturnCachedInstancesUntilRefreshSelectedHosts()
     {
-        var simp = new AssetSIMP("proj_simp", new Vector3(1f, 2f, 3f), AssetTemplate.Null);
+        var simp = new DynaEnemyIN2Rat("proj_simp", new Vector3(1f, 2f, 3f));
         var simpHost = AssetHost.FromLegacy(simp, Platform.GameCube);
         var camHost = AssetHost.FromEvilHop(new StaticCameraAsset { Id = new AssetId(0x60000010u), Name = "proj_cam", Position = new NumVector3(4f, 5f, 6f) }, GameVersion.BFBB, Platform.GameCube);
         var volu = new VolumeAsset { Id = new AssetId(0x60000011u), Name = "proj_volu", Shape = new VolumeAsset.Bound.Box { Lower = new NumVector3(6f, 7f, 8f), Upper = new NumVector3(8f, 9f, 10f) } };
@@ -505,7 +505,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void ExternalEdits_TriggerBoundsHasBoxBoundsAndCanScale_InvalidateCacheAndUpdateRayPicking()
     {
-        var host = AssetHost.FromLegacy(new AssetSIMP("ext_caps_target", Vector3.Zero, AssetTemplate.Null), Platform.GameCube);
+        var host = WaveCTestFixtures.CreateSimpleObjectHost("ext_caps_target", Vector3.Zero);
         var adapter = new CountingFakeTransformAdapter
         {
             Host = host,
@@ -782,7 +782,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void ApplyPositionMove_MissingOriginalBoxBounds_FallsBackToPositionUpdateWithoutThrowing()
     {
-        var host = AssetHost.FromLegacy(new AssetSIMP("missing_box_fallback", new Vector3(1f, 2f, 3f), AssetTemplate.Null), Platform.GameCube);
+        var host = WaveCTestFixtures.CreateSimpleObjectHost("missing_box_fallback", new Vector3(1f, 2f, 3f));
         var adapter = new CountingFakeTransformAdapter
         {
             Host = host,
@@ -865,8 +865,8 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void CameraMove_PositionMode_SingleAndMultiTarget_ReusesCacheRescalesAndMatchesFreshRecompute()
     {
-        var host1 = AssetHost.FromLegacy(new AssetSIMP("cam_pos_1", new Vector3(2f, 3f, 4f), AssetTemplate.Null), Platform.GameCube);
-        var host2 = AssetHost.FromLegacy(new AssetSIMP("cam_pos_2", new Vector3(12f, 3f, 4f), AssetTemplate.Null), Platform.GameCube);
+        var host1 = WaveCTestFixtures.CreateSimpleObjectHost("cam_pos_1", new Vector3(2f, 3f, 4f));
+        var host2 = WaveCTestFixtures.CreateSimpleObjectHost("cam_pos_2", new Vector3(12f, 3f, 4f));
 
         var adapter1 = new CountingFakeTransformAdapter
         {
@@ -953,7 +953,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void CameraMove_RotationMode_EntityAndCamera_SkipsGetRotationMatrixRescalesAndMatchesFreshRecompute()
     {
-        var entityHost = AssetHost.FromLegacy(new AssetSIMP("cam_rot_entity", new Vector3(3f, 4f, 5f), AssetTemplate.Null), Platform.GameCube);
+        var entityHost = WaveCTestFixtures.CreateSimpleObjectHost("cam_rot_entity", new Vector3(3f, 4f, 5f));
         var entityAdapter = new CountingFakeTransformAdapter
         {
             Host = entityHost,
@@ -1045,7 +1045,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void CameraMove_ScaleMode_ScalableAndBoxBoundTargets_PreservesBoxCenterSkipsBoundsAndMatchesFreshRecompute()
     {
-        var scalableHost = AssetHost.FromLegacy(new AssetSIMP("cam_scale_std", new Vector3(1f, 2f, 3f), AssetTemplate.Null), Platform.GameCube);
+        var scalableHost = WaveCTestFixtures.CreateSimpleObjectHost("cam_scale_std", new Vector3(1f, 2f, 3f));
         var scalableAdapter = new CountingFakeTransformAdapter
         {
             Host = scalableHost,
@@ -1143,7 +1143,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void CameraMove_PositionLocalMode_StandardAndBoxBoundTargets_PreservesBoxCenterAndExtentsAndMatchesFreshRecompute()
     {
-        var stdHost = AssetHost.FromLegacy(new AssetSIMP("cam_local_std", new Vector3(4f, 5f, 6f), AssetTemplate.Null), Platform.GameCube);
+        var stdHost = WaveCTestFixtures.CreateSimpleObjectHost("cam_local_std", new Vector3(4f, 5f, 6f));
         var stdAdapter = new CountingFakeTransformAdapter
         {
             Host = stdHost,
@@ -1238,7 +1238,7 @@ public class GizmoPlacementStrategyTests
     [Fact]
     public void CameraMove_NullEmptyNoneAndUnmovableSelections_ReturnsNullWithoutRecomputingAndUpdatesCachedCamera()
     {
-        var host = AssetHost.FromLegacy(new AssetSIMP("cam_null_target", new Vector3(5f, 0f, 0f), AssetTemplate.Null), Platform.GameCube);
+        var host = WaveCTestFixtures.CreateSimpleObjectHost("cam_null_target", new Vector3(5f, 0f, 0f));
         var adapter = new CountingFakeTransformAdapter
         {
             Host = host,

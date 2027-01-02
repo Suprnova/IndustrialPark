@@ -14,11 +14,13 @@ public enum TriggerShape
 }
 
 /// <summary>
-/// Shared transform, bounding-box, picking, and fallback draw helpers used by both legacy
-/// and EvilHop entity render adapters.
+/// Shared transform, bounding-box, picking, and fallback draw helpers used by
+/// EvilHop entity render adapters.
 /// </summary>
 public static partial class EntityRenderAdapterHelpers
 {
+    public static bool MovementPreview { get; set; }
+
     public static Matrix PremultiplyModelTransform(IModelResourceAdapter modelAdapter, in Matrix entityWorld) =>
         modelAdapter != null ? modelAdapter.TransformMatrix * entityWorld : entityWorld;
 
