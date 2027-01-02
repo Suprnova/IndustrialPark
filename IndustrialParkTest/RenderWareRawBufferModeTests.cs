@@ -9,6 +9,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Xunit;
+using IndustrialPark.Models.CollisionTree;
 using RwColor = RenderWareFile.Color;
 using RwTriangle = RenderWareFile.Triangle;
 

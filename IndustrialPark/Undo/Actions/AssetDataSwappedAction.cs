@@ -1,6 +1,6 @@
 using IndustrialPark.Assets;
 
-namespace IndustrialPark.Undo;
+namespace IndustrialPark.Undo.Actions;
 
 public class AssetDataSwappedAction : IReversibleAction
 {

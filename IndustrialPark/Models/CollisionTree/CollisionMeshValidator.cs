@@ -3,7 +3,7 @@ using RenderWareFile.Sections;
 using System;
 using System.IO;
 
-namespace IndustrialPark.Models;
+namespace IndustrialPark.Models.CollisionTree;
 
 internal static class CollisionMeshValidator
 {

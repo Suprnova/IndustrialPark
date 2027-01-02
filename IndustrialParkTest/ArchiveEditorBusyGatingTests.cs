@@ -10,6 +10,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Undo.Actions;
 
 namespace IndustrialParkTest;
 

@@ -9,6 +9,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.Undo.Actions;
 using EvilAssetId = EvilHop.Common.AssetId;
 
 namespace IndustrialParkTest;

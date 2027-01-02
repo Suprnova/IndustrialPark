@@ -293,5 +293,5 @@ public partial class MainForm
         ]);
     }
 
-    private void OnUndoOrRedoAction(Undo.MultiAction _) => gizmoManager?.InvalidatePlacementCache();
+    private void OnUndoOrRedoAction(Undo.Actions.MultiAction _) => gizmoManager?.InvalidatePlacementCache();
 }

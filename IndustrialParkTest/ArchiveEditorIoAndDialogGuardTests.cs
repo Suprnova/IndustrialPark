@@ -16,6 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Xunit;
+using IndustrialPark.Models.CollisionTree;
 
 namespace IndustrialParkTest;
 

@@ -7,7 +7,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Text;
 
-namespace IndustrialPark.Undo;
+namespace IndustrialPark.Undo.Actions;
 
 public class MultiAction : IReversibleAction
 {

@@ -4,7 +4,7 @@ using RenderWareFile.Sections;
 using System;
 using System.IO;
 
-namespace IndustrialPark.Models;
+namespace IndustrialPark.Models.CollisionTree;
 
 public sealed class Collis_JSPINFO : Collis_Shared
 {

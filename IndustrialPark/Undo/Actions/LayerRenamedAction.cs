@@ -1,6 +1,6 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 
-namespace IndustrialPark.Undo;
+namespace IndustrialPark.Undo.Actions;
 
 public class LayerRenamedAction : IReversibleAction
 {

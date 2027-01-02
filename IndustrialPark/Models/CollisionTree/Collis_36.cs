@@ -3,7 +3,7 @@ using RenderWareFile.Sections;
 using SharpDX;
 using System;
 
-namespace IndustrialPark.Models;
+namespace IndustrialPark.Models.CollisionTree;
 
 public sealed class Collis_36 : Collis_Shared
 {

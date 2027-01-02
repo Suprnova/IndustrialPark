@@ -1,7 +1,7 @@
 using IndustrialPark;
 using IndustrialPark.Archives;
 using IndustrialPark.Assets;
-using CollTreeVersion = IndustrialPark.Models.CollTreeVersion;
+using CollTreeVersion = IndustrialPark.Models.CollisionTree.CollTreeVersion;
 using RenderWareFile;
 using RenderWareFile.Sections;
 using SharpDX;

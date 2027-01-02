@@ -2,7 +2,7 @@ using IndustrialPark.Archives;
 using IndustrialPark.Assets;
 using System;
 
-namespace IndustrialPark.Undo;
+namespace IndustrialPark.Undo.Actions;
 
 public class AssetAddedAction : IReversibleAction
 {

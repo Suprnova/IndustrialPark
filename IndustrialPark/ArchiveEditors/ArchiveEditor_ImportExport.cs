@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows.Forms;
+using IndustrialPark.Models.CollisionTree;
 
 namespace IndustrialPark.ArchiveEditors;
 

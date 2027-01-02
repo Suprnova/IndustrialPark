@@ -10,6 +10,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
+using IndustrialPark.Models.CollisionTree;
 
 namespace IndustrialParkTest;
 

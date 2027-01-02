@@ -1,7 +1,7 @@
-﻿using IndustrialPark.Archives;
+using IndustrialPark.Archives;
 using System;
 
-namespace IndustrialPark.Undo;
+namespace IndustrialPark.Undo.Actions;
 
 public class AllLayersMovedAction : IReversibleAction
 {
